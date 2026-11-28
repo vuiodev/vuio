@@ -15,6 +15,20 @@ use crate::database::sqlite::schema::time_to_seconds;
 use crate::database::sqlite::SqliteDatabase;
 use crate::database::{MediaFile, RemovalSummary};
 
+/// Insert one record. `?40` is an explicit id (a move keeping its record) or
+/// NULL, which draws a fresh one.
+///
+/// A fresh id is above every live row *and* every deleted one, never SQLite's
+/// default of `max(id) + 1`, which hands a deleted record's id — its object id
+/// and its `/media/{id}` URL — to the next file indexed, and the renderer
+/// resumes the new file wherever it stopped the old one. See `retired_ids` in
+/// the schema.
+///
+/// Once that would pass `i64::MAX` the subquery yields nothing, and the NULL
+/// hands the choice back to SQLite, which takes a free id instead: the one
+/// above the live rows, or a random unused one when the top id is taken. A
+/// reused id is the lesser evil next to refusing to index the file at all, and
+/// sixty-three bits of ids are not going to be exhausted by a media library.
 pub(in crate::database::sqlite) const INSERT_MEDIA: &str = "\
 INSERT INTO media_files (
     id, path, parent_path, filename, size, modified_secs, mime_type, mime_family,
@@ -25,7 +39,13 @@ INSERT INTO media_files (
     musicbrainz_track_id, musicbrainz_album_id, musicbrainz_artist_id,
     codec, sample_rate, channels, bits_per_sample, bit_rate, tags_version,
     video_codec
-) VALUES (?40, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+) VALUES (COALESCE(?40, (
+              SELECT top + 1 FROM (SELECT max(
+                  COALESCE((SELECT max(id) FROM media_files), 0),
+                  COALESCE((SELECT max_id FROM retired_ids WHERE table_name = 'media_files'), 0)
+              ) AS top) WHERE top < 9223372036854775807
+          )),
+          ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
           ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35,
           ?36, ?37, ?38, ?39)";
 

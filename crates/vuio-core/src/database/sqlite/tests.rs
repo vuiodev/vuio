@@ -830,6 +830,113 @@ async fn a_v8_database_gets_the_narrowed_update_trigger() {
     assert_eq!(search_ids(&db, "moon").await, vec![Some(id)]);
 }
 
+/// A v9 file kept no record of deleted ids. The upgrade starts keeping one from
+/// the rows it has, and leaves every id already handed out where it was —
+/// those are what renderers have bookmarked.
+#[tokio::test]
+async fn a_v9_database_stops_reissuing_the_ids_of_deleted_records() {
+    let temp = tempdir().unwrap();
+    let path = temp.path().join("v9.db");
+    let episodes = ["S01E01.mp4", "S01E02.mp4", "S01E03.mp4"].map(|name| {
+        MediaFile::new(
+            format!("/tv/Show/{name}").into(),
+            1,
+            "video/mp4".to_string(),
+        )
+    });
+    let ids = {
+        let db = database_at(&path).await;
+        let ids = db.bulk_store_media_files(&episodes).await.unwrap();
+        // Back to how a v9 build left the file.
+        db.execute_write(|connection| {
+            connection.execute_batch(
+                "DROP TRIGGER media_files_retire_id;
+                 DROP TABLE retired_ids;
+                 PRAGMA user_version = 9;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        ids
+    };
+
+    let db = database_at(&path).await;
+    let version: i64 = db
+        .execute_read(|connection| {
+            Ok(connection.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
+    for (file, id) in episodes.iter().zip(&ids) {
+        let stored = db.get_file_by_path(&file.path).await.unwrap().unwrap();
+        assert_eq!(
+            stored.id,
+            Some(*id),
+            "the upgrade renumbered {}",
+            file.filename
+        );
+    }
+
+    // The newest episode goes, and the next file indexed must not inherit its id.
+    assert!(db.remove_media_file(&episodes[2].path).await.unwrap());
+    let next = db
+        .store_media_file(&MediaFile::new(
+            "/tv/Next Show/S01E01.mp4".into(),
+            1,
+            "video/mp4".to_string(),
+        ))
+        .await
+        .unwrap();
+    assert!(next > ids[2], "id {next} reissued, newest was {}", ids[2]);
+}
+
+/// Fresh ids come from above every id ever used, so in principle they can run
+/// out. When they do, a new file takes a free id rather than failing to index.
+#[tokio::test]
+async fn exhausted_ids_fall_back_to_free_ones() {
+    let temp = tempdir().unwrap();
+    let db = database(&temp, "exhausted").await;
+    let video = |path: &str| MediaFile::new(path.into(), 1, "video/mp4".to_string());
+    let first = db.store_media_file(&video("/tv/a.mp4")).await.unwrap();
+
+    // Every id up to the top has been used and deleted.
+    db.execute_write(|connection| {
+        connection.execute_batch(
+            "UPDATE retired_ids SET max_id = 9223372036854775807
+             WHERE table_name = 'media_files';",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let above_live = db.store_media_file(&video("/tv/b.mp4")).await.unwrap();
+    assert_eq!(above_live, first + 1);
+
+    // A live record holds the top id itself.
+    db.execute_write(move |connection| {
+        connection.execute(
+            "UPDATE media_files SET id = 9223372036854775807 WHERE id = ?1",
+            [above_live],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let unused = db.store_media_file(&video("/tv/c.mp4")).await.unwrap();
+    assert!(
+        unused != first && unused != i64::MAX,
+        "took a live id: {unused}"
+    );
+
+    for path in ["/tv/a.mp4", "/tv/b.mp4", "/tv/c.mp4"] {
+        let stored = db.get_file_by_path(std::path::Path::new(path)).await;
+        assert!(stored.unwrap().is_some(), "{path} is not indexed");
+    }
+    assert_index_matches_media_files(&db).await;
+}
+
 /// The database holds the `secrets` table — provider API keys, and the pairing secret
 /// an AirPlay receiver hands over once. It was created at the process umask, so on a
 /// normal system any local user could read them out of it, while the admin token beside
