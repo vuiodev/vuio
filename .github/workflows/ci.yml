@@ -357,7 +357,7 @@ jobs:
           - runner: windows-latest
             target: aarch64-pc-windows-msvc
             mode: build-only
-          - runner: macos-14
+          - runner: macos-15
             target: aarch64-apple-darwin
             mode: native-test
           - runner: ubuntu-latest
@@ -425,25 +425,30 @@ jobs:
             echo "linker = \"$HOME/bin/arm-linux-gnueabihf-gcc-wrap\"" >> ~/.cargo/config.toml
             echo "CC_armv7_unknown_linux_gnueabihf=$HOME/bin/arm-linux-gnueabihf-gcc-wrap" >> "$GITHUB_ENV"
           fi
+      # No sccache on Windows. Since Cargo 1.100's build-dir layout, rustc
+      # gets one `-L dependency=` per dependency, which puts vuio-core's
+      # command line past the 32,767-char CreateProcess limit. Cargo falls
+      # back to an @argfile, but sccache expands it and fails to spawn
+      # rustc (os error 206). An empty RUSTC_WRAPPER means no wrapper.
       - name: Run native tests
         if: matrix.mode == 'native-test'
         env:
-          RUSTC_WRAPPER: sccache
+          RUSTC_WRAPPER: ${{ runner.os != 'Windows' && 'sccache' || '' }}
         run: cargo test --target ${{ matrix.target }}
       - name: Test reusable SSDP binding on Windows
         if: matrix.mode == 'windows-socket-test'
         env:
-          RUSTC_WRAPPER: sccache
+          RUSTC_WRAPPER: ${{ runner.os != 'Windows' && 'sccache' || '' }}
         run: cargo test -p vuio-core reusable_ssdp_sockets_can_bind_in_either_startup_order --lib --target ${{ matrix.target }}
       - name: Fast PR compile check for non-native target
         if: matrix.mode != 'native-test' && matrix.mode != 'freebsd-vm' && github.event_name == 'pull_request'
         env:
-          RUSTC_WRAPPER: sccache
+          RUSTC_WRAPPER: ${{ runner.os != 'Windows' && 'sccache' || '' }}
         run: cargo check --target ${{ matrix.target }}
       - name: Full build for non-native target
         if: matrix.mode != 'native-test' && matrix.mode != 'freebsd-vm' && github.event_name != 'pull_request'
         env:
-          RUSTC_WRAPPER: sccache
+          RUSTC_WRAPPER: ${{ runner.os != 'Windows' && 'sccache' || '' }}
         run: cargo build --target ${{ matrix.target }}
       - name: Build and test in FreeBSD VM
         if: matrix.mode == 'freebsd-vm'
@@ -552,7 +557,7 @@ jobs:
             target: aarch64-pc-windows-msvc
             os-arch: windows-arm64
             asset_ext: .exe
-          - runner: macos-14
+          - runner: macos-15
             target: aarch64-apple-darwin
             os-arch: macos-arm64
             asset_ext: .tar.gz
@@ -623,7 +628,8 @@ jobs:
       - name: Build binary
         if: matrix.target != 'x86_64-unknown-freebsd'
         env:
-          RUSTC_WRAPPER: sccache
+          # No sccache on Windows: see the test job (os error 206).
+          RUSTC_WRAPPER: ${{ runner.os != 'Windows' && 'sccache' || '' }}
         run: cargo build --release --target ${{ matrix.target }} --bin ${{ env.BINARY_NAME }}
       - name: Build binary in FreeBSD VM
         if: matrix.target == 'x86_64-unknown-freebsd'

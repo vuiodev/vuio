@@ -497,6 +497,8 @@ async fn the_apps_bundles_are_served_with_immutable_caching() {
 // a user reports it.
 // ---------------------------------------------------------------------------
 
+// Only the browser-app tests below read these paths.
+#[cfg(feature = "web-ui")]
 fn field<'a>(value: &'a Value, path: &str) -> &'a Value {
     let mut current = value;
     for segment in path.split('.') {
