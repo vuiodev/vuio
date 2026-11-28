@@ -1,6 +1,6 @@
 [package]
 name = "vuio-bench"
-version = "0.0.51"
+version = "0.0.52"
 edition = "2021"
 authors = ["vyrti"]
 description = "Generates large VuIO libraries for performance work. Not published."
@@ -32,12 +32,12 @@ path = "src/ac3_golden.rs"
 anyhow = "1.0"
 clap = { version = "4.6", features = ["derive"] }
 rusqlite = { version = "0.40.2", features = ["bundled", "collation"] }
-tokio = { version = "1.53", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros"] }
 # `unstable-internals` is what core forbids a *dependent* crate from enabling,
 # because it opens every internal module and carries no stability promise. This
 # crate is `publish = false` and exists only to drive the database from the
 # inside, which is the same category as core's own dev-dependency on itself.
-vuio-core = { path = "../vuio-core", version = "0.0.51", features = ["unstable-internals", "transcode-aac", "transcode-ac3", "transcode-dts"] }
+vuio-core = { path = "../vuio-core", version = "0.0.52", features = ["unstable-internals", "transcode-aac", "transcode-ac3", "transcode-dts"] }
 vuio-codec-ac3 = { path = "../vuio-codec-ac3" }
 oxideav-dts = { package = "vuio-codec-dts", path = "../vuio-codec-dts" }
 oxideav-core = { package = "vuio-codec-core", path = "../vuio-codec-core" }
