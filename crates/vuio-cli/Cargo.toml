@@ -1,6 +1,6 @@
 [package]
 name = "vuio-cli"
-version = "0.0.50"
+version = "0.0.51"
 edition = "2021"
 rust-version = "1.98"
 authors = ["vyrti"]
@@ -44,7 +44,7 @@ sha2 = "0.11"
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "signal", "io-std", "io-util"] }
 tracing = "0.1"
 uuid = { version = "1.26", features = ["v4"] }
-vuio-core = { path = "../vuio-core", version = "0.0.50" }
+vuio-core = { path = "../vuio-core", version = "0.0.51" }
 
 [dev-dependencies]
 tempfile = "3.27"
