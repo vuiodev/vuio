@@ -252,8 +252,8 @@ pub fn decode_primary_side_info_at(
     //      for (n=0; n<nSUBS[ch]; n++)
     //        PMODE[ch][n] = ExtractBits(1);
     for (ch, p) in params.iter().enumerate() {
-        for n in 0..p.n_subs {
-            channels[ch].pmode[n] = br.read_bits(1)? as u8;
+        for pmode in &mut channels[ch].pmode[..p.n_subs] {
+            *pmode = br.read_bits(1)? as u8;
         }
     }
 
@@ -277,8 +277,8 @@ pub fn decode_primary_side_info_at(
     //      for (n=0; n<nVQSUB[ch]; n++)  // Not for VQ encoded subbands.
     //        QABITS.ppQ[nQSelect]->InverseQ(InputFrame, ABITS[ch][n]) }
     for (ch, p) in params.iter().enumerate() {
-        for n in 0..p.n_vqsub {
-            channels[ch].abits[n] = decode_abits(&mut br, p.abits_codebook)?;
+        for abits in &mut channels[ch].abits[..p.n_vqsub] {
+            *abits = decode_abits(&mut br, p.abits_codebook)?;
         }
     }
 
@@ -321,10 +321,10 @@ pub fn decode_primary_side_info_at(
         }
         // High frequency VQ subbands: one factor each, no ABITS /
         // TMODE gate (no transient is permitted for VQ subbands).
-        for n in p.n_vqsub..p.n_subs {
+        for scales in &mut channels[ch].scales[p.n_vqsub..p.n_subs] {
             let (scale, sum) = decode_scales(&mut br, p.scales_codebook, n_scale_sum)?;
             n_scale_sum = sum;
-            channels[ch].scales[n][0] = scale;
+            scales[0] = scale;
         }
     }
 
