@@ -510,3 +510,65 @@ async fn content_version_changes_when_a_copy_restores_the_mtime() {
     let second = ContentVersion::for_file(&path).await.unwrap();
     assert_ne!(first, second, "Unix change time must invalidate the cache");
 }
+
+/// A transport stream (a DVB, IPTV or HDHomeRun recording) is a film, and
+/// listing one needs no configuration: the stock extension list and the
+/// platform default policy both index it, as the `video/mpeg` a television
+/// looks for. The header probe that follows cannot open a transport stream;
+/// that must neither keep it out of the index nor leave it a codec, because a
+/// recorded AC-3 or DTS codec is what would advertise a decoded alternative
+/// that no demuxer here could produce.
+#[tokio::test]
+async fn transport_streams_are_indexed_as_video_by_default() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("recordings");
+    std::fs::create_dir_all(&root).unwrap();
+    // Null packets: 188 bytes each, every one opening on the 0x47 sync byte.
+    let mut packet = [0xFF_u8; 188];
+    packet[..4].copy_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
+    std::fs::write(root.join("evening-news.ts"), packet.repeat(64)).unwrap();
+
+    let mut config = AppConfig::default();
+    config.media.directories = vec![MonitoredDirectoryConfig {
+        path: root.to_string_lossy().into_owned(),
+        recursive: true,
+        case_sensitive: None,
+        extensions: None,
+        exclude_patterns: None,
+        validation_mode: crate::config::ValidationMode::Skip,
+    }];
+    let policies = [
+        (
+            "stock config",
+            ScanPolicy::from_config(&config, &config.media.directories[0]),
+        ),
+        (
+            "platform default",
+            ScanPolicy::platform_default(&root, true),
+        ),
+    ];
+
+    for (name, policy) in policies {
+        let db = Arc::new(
+            SqliteDatabase::new(temp.path().join(format!("{name}.db")))
+                .await
+                .unwrap(),
+        );
+        db.initialize().await.unwrap();
+        let scanner = MediaScanner::with_database(db.clone());
+        let result = scanner
+            .scan_directory_recursive_with_policy(&policy)
+            .await
+            .unwrap();
+        assert_eq!(result.new, 1, "{name}: the recording must be indexed");
+
+        let files = db.collect_all_media_files().await.unwrap();
+        assert_eq!(files.len(), 1, "{name}");
+        assert_eq!(files[0].filename, "evening-news.ts");
+        assert_eq!(files[0].mime_type, "video/mpeg", "{name}");
+        assert_eq!(
+            files[0].stream.codec, None,
+            "{name}: no codec may be read from a container nothing here demuxes"
+        );
+    }
+}

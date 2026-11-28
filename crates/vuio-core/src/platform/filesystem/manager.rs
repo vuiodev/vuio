@@ -248,6 +248,13 @@ pub const SUPPORTED_MEDIA_TYPES: &[(&str, &str)] = &[
     ("3gp", "video/3gpp"),
     ("mpg", "video/mpeg"),
     ("mpeg", "video/mpeg"),
+    // MPEG transport streams: DVB and IPTV recordings, HDHomeRun captures.
+    // `video/mpeg` rather than the IANA `video/mp2t`, because a television is
+    // the reader here: DLNA files 188-byte transport streams under
+    // `video/mpeg` (its `MPEG_TS_*_ISO` profiles), it is what this server's
+    // `GetProtocolInfo` already advertises, and it is what the remuxed
+    // alternative in `web::ts_streaming` is served as.
+    ("ts", "video/mpeg"),
     // Audio formats
     ("mp3", "audio/mpeg"),
     ("flac", "audio/flac"),

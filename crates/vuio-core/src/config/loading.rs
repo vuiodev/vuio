@@ -20,9 +20,9 @@ fn env_flag(name: &str) -> Option<bool> {
 /// backward-compatible while a set variable can replace the whole list.
 fn default_docker_supported_extensions() -> Vec<String> {
     [
-        "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp", "mp3", "flac",
-        "wav", "aac", "ogg", "wma", "ac3", "eac3", "ec3", "dts", "jpg", "jpeg", "png",
-        "gif", "bmp", "webp", "heif", "heic", "avif",
+        "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp", "ts", "mp3",
+        "flac", "wav", "aac", "ogg", "wma", "ac3", "eac3", "ec3", "dts", "jpg", "jpeg",
+        "png", "gif", "bmp", "webp", "heif", "heic", "avif",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -670,6 +670,7 @@ mod env_tests {
         assert!(defaults.contains(&"mkv".to_string()));
         assert!(defaults.contains(&"ac3".to_string()));
         assert!(defaults.contains(&"dts".to_string()));
+        assert!(defaults.contains(&"ts".to_string()));
     }
 
     #[test]

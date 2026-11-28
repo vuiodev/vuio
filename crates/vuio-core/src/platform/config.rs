@@ -471,6 +471,7 @@ impl PlatformConfig {
             "m4v".to_string(),
             "mpg".to_string(),
             "mpeg".to_string(),
+            "ts".to_string(),
             "3gp".to_string(),
             "ogv".to_string(),
             // Audio formats
