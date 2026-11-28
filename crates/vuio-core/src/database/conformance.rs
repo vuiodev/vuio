@@ -453,6 +453,92 @@ pub async fn cleanup_drops_records_missing_from_disk<B: DatabaseBackend>() {
         .is_none());
 }
 
+/// A deleted record's id is never given to another file.
+///
+/// The id is the DIDL object id and the `/media/{id}` stream URL, and a TV
+/// remembers where it stopped a video by exactly those. Reissuing a freed id
+/// made the next file indexed open part-way through, at the position the TV
+/// had saved for whatever held the id before. Every removal below takes the
+/// newest records, because those are the ids a `max + 1` allocator hands out
+/// again, and the guarantee has to outlast a restart.
+pub async fn deleted_ids_are_never_reissued<B: DatabaseBackend>() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(format!("ids.{}", B::file_extension()));
+    let settings = DatabaseSettings::new(path, 4);
+    let mut issued = HashSet::new();
+    let mut fresh = |id: i64| {
+        assert!(issued.insert(id), "id {id} was handed out a second time");
+    };
+
+    let season: Vec<MediaFile> = (1..=4)
+        .map(|episode| video(&format!("/tv/Show/S01E0{episode}.mkv"), 1))
+        .collect();
+    {
+        let database = B::open(&settings).await.unwrap();
+        database.initialize().await.unwrap();
+        for id in database.bulk_store_media_files(&season).await.unwrap() {
+            fresh(id);
+        }
+
+        // One file at a time, as the watcher reports a deletion.
+        assert!(database.remove_media_file(&season[3].path).await.unwrap());
+        fresh(
+            database
+                .store_media_file(&video("/tv/Next/S01E01.mkv", 1))
+                .await
+                .unwrap(),
+        );
+
+        // A whole folder at once.
+        let summary = database
+            .remove_media_under_path(Path::new("/tv/Next"))
+            .await
+            .unwrap();
+        assert_eq!(summary.removed_files, 1);
+        for id in database
+            .bulk_store_media_files(&[
+                video("/tv/Later/S01E01.mkv", 1),
+                video("/tv/Later/S01E02.mkv", 1),
+            ])
+            .await
+            .unwrap()
+        {
+            fresh(id);
+        }
+
+        // Records the startup scan no longer finds on disk.
+        let surviving = season[..3]
+            .iter()
+            .map(|file| canonical(&file.path))
+            .collect::<HashSet<_>>();
+        assert_eq!(
+            database
+                .batch_cleanup_missing_files(&surviving)
+                .await
+                .unwrap(),
+            2
+        );
+    }
+
+    let reopened = B::open(&settings).await.unwrap();
+    reopened.initialize().await.unwrap();
+    fresh(
+        reopened
+            .store_media_file(&video("/tv/Last/S01E01.mkv", 1))
+            .await
+            .unwrap(),
+    );
+    // The records that were never deleted kept their ids throughout.
+    for file in &season[..3] {
+        let stored = reopened
+            .get_file_by_path(&file.path)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(issued.contains(&stored.id.unwrap()));
+    }
+}
+
 // ── Music categorization ───────────────────────────────────────────────────
 
 pub async fn music_categories_group_and_count<B: DatabaseBackend>() {
@@ -1916,6 +2002,7 @@ macro_rules! backend_conformance_tests {
         conformance_case!(subtree_removal_respects_component_boundaries);
         conformance_case!(path_prefix_query_is_bounded_by_the_prefix);
         conformance_case!(cleanup_drops_records_missing_from_disk);
+        conformance_case!(deleted_ids_are_never_reissued);
         conformance_case!(music_categories_group_and_count);
         conformance_case!(removing_the_last_tagged_record_empties_its_categories);
         conformance_case!(directory_visitor_orders_and_pages);

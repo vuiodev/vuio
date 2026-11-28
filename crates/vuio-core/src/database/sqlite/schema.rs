@@ -21,7 +21,7 @@ use crate::database::{
 /// [`migrations`]; only a *newer* file — one written by a build that knows
 /// something this one does not — is refused, because there is no way to
 /// downgrade a schema without guessing at what to discard.
-pub(super) const SCHEMA_VERSION: i64 = 9;
+pub(super) const SCHEMA_VERSION: i64 = 10;
 
 /// Name of the collation that carries the application's natural ordering into
 /// SQL. Registered on every connection; see [`register_collations`].
@@ -33,7 +33,10 @@ pub(super) const NATURAL: &str = "natural_order";
 /// The schema, with the collation name substituted so it cannot drift from
 /// the name the connections actually register.
 pub(super) fn ddl() -> String {
-    format!("{}{FTS_DDL}", DDL_TEMPLATE.replace("{NATURAL}", NATURAL))
+    format!(
+        "{}{FTS_DDL}{RETIRED_IDS_DDL}",
+        DDL_TEMPLATE.replace("{NATURAL}", NATURAL)
+    )
 }
 
 const DDL_TEMPLATE: &str = r#"
@@ -337,6 +340,46 @@ CREATE TRIGGER IF NOT EXISTS mediainfo_fts_update AFTER UPDATE ON mediainfo BEGI
 END;
 "#;
 
+/// The highest id a deleted `media_files` record held, so that no later record
+/// is given it. Defined once and shared by the fresh-file DDL and the migration
+/// that adds it to an existing file.
+///
+/// A record's id is its DIDL object id and its stream URL, `/media/{id}`, and
+/// renderers key what they remember on those: a TV that stopped a video part
+/// of the way through resumes it there next time. SQLite assigns
+/// `max(id) + 1`, so deleting the newest records — a watched season, cleared
+/// out to make room for the next one — handed their ids straight to the
+/// next files indexed, and the new episodes opened wherever the TV had last
+/// stopped the old ones. `INSERT_MEDIA` in `media_repo/bulk.rs` draws new ids
+/// from above this mark as well as above the live rows.
+///
+/// v9 → v10 adds exactly this. The mark starts at 0 on an upgraded file, which
+/// is as much as can be known: ids deleted before the upgrade left no trace,
+/// and the live rows already cover everything still in use.
+///
+/// `AUTOINCREMENT` would say the same thing, but SQLite only accepts it when a
+/// table is created, and rebuilding `media_files` would cascade through every
+/// table that references it.
+///
+/// A trigger rather than call-site bookkeeping for the same reason as the
+/// full-text index: records are deleted one at a time, by subtree, by cleanup,
+/// with the playlist file their radio entries came from, and by a rename that
+/// displaces another file, and a trigger covers all of them by construction.
+const RETIRED_IDS_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS retired_ids (
+    table_name TEXT    PRIMARY KEY,
+    max_id     INTEGER NOT NULL
+) STRICT;
+
+INSERT OR IGNORE INTO retired_ids (table_name, max_id) VALUES ('media_files', 0);
+
+CREATE TRIGGER IF NOT EXISTS media_files_retire_id AFTER DELETE ON media_files
+WHEN old.id > (SELECT max_id FROM retired_ids WHERE table_name = 'media_files')
+BEGIN
+    UPDATE retired_ids SET max_id = old.id WHERE table_name = 'media_files';
+END;
+"#;
+
 /// Recompute both full-text indexes from the tables they shadow.
 ///
 /// Cheap enough to be the answer to any doubt about the index: it reads the
@@ -360,7 +403,8 @@ INSERT INTO mediainfo_fts(mediainfo_fts) VALUES('rebuild');
 /// as object ids, none of which survive a rebuild.
 ///
 /// Owned rather than borrowed because v4 and v9 are assembled from the shared
-/// FTS definitions rather than written out a second time.
+/// FTS definitions rather than written out a second time, and v10 is the
+/// shared [`RETIRED_IDS_DDL`].
 fn migrations() -> Vec<(i64, String)> {
     vec![
         (2, MIGRATION_V2.to_owned()),
@@ -371,6 +415,7 @@ fn migrations() -> Vec<(i64, String)> {
         (7, MIGRATION_V7.to_owned()),
         (8, MIGRATION_V8.to_owned()),
         (9, migration_v9()),
+        (10, RETIRED_IDS_DDL.to_owned()),
     ]
 }
 
