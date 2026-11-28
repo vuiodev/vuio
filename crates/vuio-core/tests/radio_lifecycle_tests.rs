@@ -2,6 +2,8 @@
 //! that arrive together can interleave inside it. What comes out has to be one
 //! station on the air and nothing left running behind it.
 
+#![cfg(feature = "radio")]
+
 mod common;
 
 use std::sync::Arc;

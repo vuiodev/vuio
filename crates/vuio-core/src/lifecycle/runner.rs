@@ -186,6 +186,7 @@ where
         #[cfg(feature = "casting")]
         discovered_tvs: Arc::new(renderer_cache),
         upnp_subscriptions: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        #[cfg(feature = "radio")]
         radio: Arc::new(crate::radio::RadioManager::new()),
         #[cfg(feature = "transcode")]
         transcode: Arc::new(crate::media::transcode::TranscodeState::new(
@@ -217,6 +218,7 @@ where
     // stopped. A station is only off when an operator turned it off, so a
     // restart — a crash, a reboot, an upgrade — is not something its listeners
     // should have to notice.
+    #[cfg(feature = "radio")]
     {
         let radio_state = app_state.clone();
         app_state.background_tasks.clone().spawn(async move {

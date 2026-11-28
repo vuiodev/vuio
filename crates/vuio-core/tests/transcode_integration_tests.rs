@@ -134,6 +134,7 @@ async fn library_of(name: &str, mime: &str, bitstream: Vec<u8>) -> (TempDir, App
         #[cfg(feature = "casting")]
         discovered_tvs: Arc::new(vuio_core::runtime_state::RendererCache::new()),
         upnp_subscriptions: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        #[cfg(feature = "radio")]
         radio: Arc::new(Default::default()),
         #[cfg(feature = "transcode")]
         transcode: Arc::new(Default::default()),

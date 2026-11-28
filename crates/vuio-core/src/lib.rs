@@ -89,6 +89,7 @@ internal_modules!(
     media,
     mediainfo,
     platform,
+    #[cfg(feature = "radio")]
     radio,
     runtime,
     runtime_state,

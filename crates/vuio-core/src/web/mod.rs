@@ -13,6 +13,7 @@ pub mod mcp;
 pub mod mediainfo;
 #[cfg(feature = "casting")]
 pub mod remux_streaming;
+#[cfg(feature = "radio")]
 pub mod radio;
 pub mod soap;
 pub mod streaming;
@@ -397,7 +398,11 @@ pub fn create_router<D: DatabaseManager + 'static>(
     {
         json_routes = json_routes
             .route("/api/admin/config", post(admin::put_config::<D>))
-            .route("/api/admin/restart", post(admin::restart::<D>))
+            .route("/api/admin/restart", post(admin::restart::<D>));
+    }
+    #[cfg(all(feature = "dashboard", feature = "radio"))]
+    {
+        json_routes = json_routes
             .route("/api/radio/admin/stations", post(radio::create_station::<D>))
             .route(
                 "/api/radio/admin/stations/{id}",
@@ -437,9 +442,13 @@ pub fn create_router<D: DatabaseManager + 'static>(
         .route("/metrics", get(diagnostics::get_prometheus_metrics::<D>))
         .route("/metrics/json", get(diagnostics::get_web_metrics::<D>))
         .route("/logs", get(diagnostics::get_logs_handler::<D>))
-        .route("/logout", post(auth::logout::<D>))
-        .route("/api/radio/admin/stations", get(radio::list_stations::<D>))
-        .route("/api/radio/peers", get(radio::list_peers::<D>));
+        .route("/logout", post(auth::logout::<D>));
+    #[cfg(feature = "radio")]
+    {
+        management_routes = management_routes
+            .route("/api/radio/admin/stations", get(radio::list_stations::<D>))
+            .route("/api/radio/peers", get(radio::list_peers::<D>));
+    }
     #[cfg(feature = "dashboard")]
     {
         management_routes = management_routes
@@ -476,7 +485,8 @@ pub fn create_router<D: DatabaseManager + 'static>(
             auth::require_management::<D>,
         ));
 
-    let router = Router::new()
+    #[allow(unused_mut)]
+    let mut router = Router::new()
         .route("/login", get(auth::login_page::<D>).post(auth::login::<D>))
         .route("/description.xml", get(soap::description_handler::<D>))
         .route("/ContentDirectory.xml", get(soap::content_directory_scpd))
@@ -492,20 +502,25 @@ pub fn create_router<D: DatabaseManager + 'static>(
         .route(
             "/media/{id}",
             get(streaming::serve_media::<D>).head(streaming::serve_media::<D>),
-        )
-        // A station's audio and the list of what is on the air are public, for
-        // the same reason `/media/{id}` is: the things that play a stream — a
-        // hi-fi, VLC, another VuIO server building its local-stations list —
-        // have nowhere to put a login. Running the stations stays behind one.
-        .route("/api/radio/stations", get(radio::list_public_stations::<D>))
-        .route(
-            "/api/radio/stations/{id}/stream",
-            get(radio::serve_stream::<D>),
-        )
-        .route(
-            "/api/radio/stations/{id}/stream.{extension}",
-            get(radio::serve_stream_with_extension::<D>),
         );
+
+    // A station's audio and the list of what is on the air are public, for
+    // the same reason `/media/{id}` is: the things that play a stream — a
+    // hi-fi, VLC, another VuIO server building its local-stations list —
+    // have nowhere to put a login. Running the stations stays behind one.
+    #[cfg(feature = "radio")]
+    {
+        router = router
+            .route("/api/radio/stations", get(radio::list_public_stations::<D>))
+            .route(
+                "/api/radio/stations/{id}/stream",
+                get(radio::serve_stream::<D>),
+            )
+            .route(
+                "/api/radio/stations/{id}/stream.{extension}",
+                get(radio::serve_stream_with_extension::<D>),
+            );
+    }
 
     // Public for the same reason `/media/{id}` is: a TV playing the decoded
     // version of a film has nowhere to put a login either.

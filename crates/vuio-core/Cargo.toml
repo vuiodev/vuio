@@ -90,7 +90,21 @@ demux = ["dep:symphonia"]
 #
 # Off by default: debug, release and Docker builds expose only DLNA and the
 # original dashboard. Opt in with `--features vuio-core/web-ui`.
-web-ui = ["dep:vuio-web", "dashboard"]
+#
+# It implies `radio` because the app's Radio page is the only console for
+# broadcast stations; the original dashboard has none.
+web-ui = ["dep:vuio-web", "dashboard", "radio"]
+
+# Broadcast stations: the server plays a queue of library folders as a live
+# MP3/AAC stream, lists them for listeners and other VuIO servers, and puts
+# them back on the air after a restart.
+#
+# Off by default for the same reason as `web-ui`, which is the only thing that
+# runs a station: without it nobody can create one, so the routes and the
+# playout engine would ship unreachable. Internet radio is not this — stations
+# imported from `.m3u`/`.pls` files are ordinary records, browsed by TVs in the
+# Radio folder and played from the dashboard's Radio tab in every build.
+radio = []
 
 # Fetch titles, synopses, ratings and artwork for the library from public metadata
 # APIs. This is the one part of VuIO that leaves the LAN, and it is the reason

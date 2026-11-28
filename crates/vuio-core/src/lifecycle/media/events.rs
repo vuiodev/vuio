@@ -629,6 +629,7 @@ mod tests {
             upnp_subscriptions: Arc::new(tokio::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),
+            #[cfg(feature = "radio")]
             radio: Arc::new(crate::radio::RadioManager::new()),
             #[cfg(feature = "transcode")]
             transcode: Arc::new(Default::default()),
