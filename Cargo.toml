@@ -23,11 +23,13 @@ members = [
 # `cargo build` — which is what the release pipeline runs — compiling `vuio-core`
 # with `unstable-internals` on, for the benefit of a tool that never ships.
 # Build it explicitly: `cargo run -p vuio-bench`.
+#
+# `vuio-web` is out too: the Svelte web UI is off by default (see `web-ui` in
+# crates/vuio-core/Cargo.toml), so a plain build should not compile its crate.
 default-members = [
     "crates/vuio-cast",
     "crates/vuio-core",
     "crates/vuio-cli",
-    "crates/vuio-web",
 ]
 resolver = "2"
 

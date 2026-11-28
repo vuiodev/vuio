@@ -41,7 +41,6 @@ default = [
     "transcode-ac3",
     "transcode-dts",
     "transcode-aac",
-    "web-ui",
 ]
 
 # Cast to Chromecast, AirPlay and DLNA renderers.
@@ -87,8 +86,10 @@ demux = ["dep:symphonia"]
 #
 # It implies `dashboard` because that is the gate `/api/media`,
 # `/api/server-info` and `/api/admin/config` are registered behind, and the app
-# calls all three. Drop it for a build that should expose only DLNA and the
-# original dashboard.
+# calls all three.
+#
+# Off by default: debug, release and Docker builds expose only DLNA and the
+# original dashboard. Opt in with `--features vuio-core/web-ui`.
 web-ui = ["dep:vuio-web", "dashboard"]
 
 # Fetch titles, synopses, ratings and artwork for the library from public metadata
