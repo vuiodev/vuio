@@ -357,7 +357,7 @@ jobs:
           - runner: windows-latest
             target: aarch64-pc-windows-msvc
             mode: build-only
-          - runner: macos-14
+          - runner: macos-15
             target: aarch64-apple-darwin
             mode: native-test
           - runner: ubuntu-latest
@@ -557,7 +557,7 @@ jobs:
             target: aarch64-pc-windows-msvc
             os-arch: windows-arm64
             asset_ext: .exe
-          - runner: macos-14
+          - runner: macos-15
             target: aarch64-apple-darwin
             os-arch: macos-arm64
             asset_ext: .tar.gz
