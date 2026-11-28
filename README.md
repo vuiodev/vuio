@@ -36,7 +36,7 @@ And Less then 100Mb for 100000 objects.
 - **AI Agent & MCP Integration** – Native Model Context Protocol (MCP 2026-07-28) support for AI assistants (Claude, ChatGPT, autonomous agents) to browse, search, and cast.
 - **Instant Search & Fast Indexing** – High-performance SQLite engine with parent-directory indexing and sub-millisecond SOAP browse cache.
 - **HTTP Range Streaming** – Full seek support for massive 4K/UHD media files.
-- **Broad Format Support** – MKV, MP4, AVI, WebM, MP3, FLAC, WAV, AAC, OGG, JPEG, PNG, and more.
+- **Broad Format Support** – MKV, MP4, AVI, WebM, MPEG-TS (`.ts` recordings), MP3, FLAC, WAV, AAC, OGG, JPEG, PNG, and more.
 - **Audio Tagging & Playlists** – Automatic extraction of artist, album, genre, and year tags; auto-imports M3U/M3U8 and PLS playlists.
 - **Live File Monitoring** – Real-time filesystem watcher updates the library dynamically as files change.
 - **Live Configuration** – 21 of 25 settings apply dynamically in place without restarting the server.

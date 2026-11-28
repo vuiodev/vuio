@@ -77,6 +77,7 @@ fn test_media_extensions() {
     assert!(extensions.contains(&"mp4".to_string()));
     assert!(extensions.contains(&"mp3".to_string()));
     assert!(extensions.contains(&"jpg".to_string()));
+    assert!(extensions.contains(&"ts".to_string()));
 }
 
 #[test]

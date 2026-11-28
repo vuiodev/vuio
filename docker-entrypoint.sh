@@ -313,7 +313,7 @@ scan_on_startup = true
 watch_for_changes = true
 cleanup_deleted_files = true
 supported_extensions = [
-    "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "mpg", "mpeg", "3gp", "ogv",
+    "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "mpg", "mpeg", "ts", "3gp", "ogv",
     "mp3", "flac", "wav", "aac", "ogg", "wma", "m4a", "opus", "ape",
     "jpg", "jpeg", "png", "gif", "bmp", "webp", "tiff", "svg"
 ]

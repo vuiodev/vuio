@@ -54,7 +54,7 @@ watch_for_changes = true
 cleanup_deleted_files = true
 autoplay_enabled = true
 supported_extensions = [
-    "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp",
+    "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp", "ts",
     "mp3", "flac", "wav", "aac", "ogg", "wma",
     # Elementary Dolby and DTS streams, decoded for renderers that cannot play them.
     "ac3", "eac3", "ec3", "dts",

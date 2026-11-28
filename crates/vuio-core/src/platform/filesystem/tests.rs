@@ -5,6 +5,8 @@ fn test_mime_type_detection() {
     assert_eq!(get_mime_type_for_extension("mp4"), "video/mp4");
     assert_eq!(get_mime_type_for_extension("MP4"), "video/mp4");
     assert_eq!(get_mime_type_for_extension("mp3"), "audio/mpeg");
+    assert_eq!(get_mime_type_for_extension("ts"), "video/mpeg");
+    assert_eq!(get_mime_type_for_extension("TS"), "video/mpeg");
     assert_eq!(
         get_mime_type_for_extension("unknown"),
         "application/octet-stream"
@@ -16,6 +18,7 @@ fn test_supported_extension_check() {
     assert!(is_supported_media_extension("mp4"));
     assert!(is_supported_media_extension("MP4"));
     assert!(is_supported_media_extension("mp3"));
+    assert!(is_supported_media_extension("ts"));
     assert!(!is_supported_media_extension("txt"));
     assert!(!is_supported_media_extension("unknown"));
 }
