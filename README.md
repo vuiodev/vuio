@@ -40,7 +40,7 @@ And Less then 100Mb for 100000 objects.
 - **Audio Tagging & Playlists** – Automatic extraction of artist, album, genre, and year tags; auto-imports M3U/M3U8 and PLS playlists.
 - **Live File Monitoring** – Real-time filesystem watcher updates the library dynamically as files change.
 - **Live Configuration** – 21 of 25 settings apply dynamically in place without restarting the server.
-- **Live Radio Broadcasting & P2P Tuner** – Broadcast continuous radio stations from folder selections with synchronous playout clock and P2P peer station discovery across local VuIO instances.
+- **Live Radio Broadcasting & P2P Tuner** – Broadcast continuous radio stations from folder selections with synchronous playout clock and P2P peer station discovery across local VuIO instances. Opt-in at build time (`--features vuio-core/radio`, or `vuio-core/web-ui`, whose Radio page runs the stations); internet radio from imported playlists works in every build.
 - **Multi-Provider Metadata Scraping (MediaInfo)** – Automatic metadata, poster artwork, ratings, and synopsis enrichment via TMDb, OMDb, TVmaze, MusicBrainz, Discogs, Last.fm, Genius, AniList, Jikan, and Kitsu.
 - **On-the-Fly WebVTT Subtitle Conversion** – Auto-detects sidecar SRT subtitles and transforms them dynamically to WebVTT for browser and cast playback with zero disk writes.
 - **HLS Video Streaming & In-Browser Player** – Master playlist generation with segmented HLS streaming (`/media/{id}/hls/master.m3u8`), Plyr video player, and sticky audio player.

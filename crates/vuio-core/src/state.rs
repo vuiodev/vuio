@@ -254,6 +254,7 @@ pub struct AppState<D: DatabaseManager = crate::database::ActiveDatabase> {
     pub discovered_tvs: Arc<crate::runtime_state::RendererCache>,
     pub upnp_subscriptions:
         Arc<tokio::sync::Mutex<std::collections::HashMap<String, UpnpSubscription>>>,
+    #[cfg(feature = "radio")]
     pub radio: Arc<crate::radio::RadioManager>,
     /// Index cache and concurrency ceiling for decoding AC-3/E-AC-3/DTS.
     ///
@@ -293,6 +294,7 @@ impl<D: DatabaseManager> Clone for AppState<D> {
             #[cfg(feature = "casting")]
             discovered_tvs: self.discovered_tvs.clone(),
             upnp_subscriptions: self.upnp_subscriptions.clone(),
+            #[cfg(feature = "radio")]
             radio: self.radio.clone(),
             #[cfg(feature = "transcode")]
             transcode: self.transcode.clone(),

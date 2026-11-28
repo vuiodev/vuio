@@ -143,6 +143,7 @@ async fn issue_24_philips_probe_reports_full_total_and_supports_followup_pages()
         #[cfg(feature = "casting")]
         discovered_tvs: Arc::new(vuio_core::runtime_state::RendererCache::new()),
         upnp_subscriptions: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        #[cfg(feature = "radio")]
         radio: Arc::new(Default::default()),
         #[cfg(feature = "transcode")]
         transcode: Arc::new(Default::default()),
@@ -251,6 +252,7 @@ async fn dlna_browse_returns_naturally_sorted_episodes() {
         #[cfg(feature = "casting")]
         discovered_tvs: Arc::new(vuio_core::runtime_state::RendererCache::new()),
         upnp_subscriptions: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        #[cfg(feature = "radio")]
         radio: Arc::new(Default::default()),
         #[cfg(feature = "transcode")]
         transcode: Arc::new(Default::default()),

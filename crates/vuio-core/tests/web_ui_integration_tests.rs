@@ -124,6 +124,7 @@ async fn library() -> (TempDir, AppState, PathBuf) {
         #[cfg(feature = "casting")]
         discovered_tvs: Arc::new(vuio_core::runtime_state::RendererCache::new()),
         upnp_subscriptions: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        #[cfg(feature = "radio")]
         radio: Arc::new(Default::default()),
         #[cfg(feature = "transcode")]
         transcode: Arc::new(Default::default()),
@@ -141,6 +142,8 @@ const TEST_TOKEN: &str = "test-management-token-which-is-long-enough";
 
 /// The management middleware extracts the peer address, which `oneshot` does
 /// not supply the way `into_make_service_with_connect_info` does at runtime.
+// Only the browser-app and radio tests send unauthenticated requests.
+#[cfg(any(feature = "web-ui", feature = "radio"))]
 fn anonymous(uri: &str) -> Request<Body> {
     Request::get(uri)
         .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 51234))))
@@ -692,6 +695,7 @@ async fn provider_status_says_where_each_credential_comes_from() {
 /// the management middleware: a hi-fi, VLC, or another VuIO server building its
 /// local-stations list has nowhere to put a bearer token. Everything that
 /// *runs* a station stays behind the login.
+#[cfg(feature = "radio")]
 #[tokio::test]
 async fn radio_listening_is_public_and_running_a_station_is_not() {
     let (_temp, state, _root) = library().await;
@@ -757,7 +761,7 @@ async fn radio_listening_is_public_and_running_a_station_is_not() {
     }
 }
 
-#[cfg(feature = "dashboard")]
+#[cfg(all(feature = "dashboard", feature = "radio"))]
 /// A station is created stopped, starts, and comes back enabled — which is what
 /// makes a restart resume it.
 #[tokio::test]
