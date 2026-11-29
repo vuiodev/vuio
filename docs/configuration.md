@@ -75,6 +75,8 @@ port = 8090               # Listener port for web UI (must differ from server.po
 
 ### Metadata Provider API Keys
 
+The metadata fetch is part of builds with the web interface (`--features vuio-core/web-ui`), which is where what it fetches is shown. The default build, the release binaries and the Docker image never contact a metadata provider.
+
 Metadata providers that require an account (TheMovieDB, OMDb, etc.) read their API keys from the environment or `.env` file:
 
 ```bash

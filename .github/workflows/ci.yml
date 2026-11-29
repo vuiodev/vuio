@@ -274,6 +274,15 @@ jobs:
             --features casting,dashboard,diagnostics,mcp,mediainfo,metadata,web-ui
           cargo test -p vuio-core --lib --no-default-features \
             --features casting,dashboard,diagnostics,mcp,mediainfo,metadata,web-ui,unstable-internals
+      # The per-platform test jobs build the defaults, which leave out what only
+      # the web interface uses: the media info fetch and broadcast radio. Their
+      # suites run here, in the build that has them.
+      - name: Test the web interface build
+        run: |
+          cargo test -p vuio-core --features web-ui \
+            --test mediainfo_integration_tests \
+            --test radio_lifecycle_tests \
+            --test web_ui_integration_tests
       - name: Build with everything
         run: cargo check -p vuio-core --all-features
 
