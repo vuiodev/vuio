@@ -252,6 +252,14 @@ impl DirectoryView for SqliteDirectoryView<'_> {
             .unwrap_or_default()
             .max(0) as u64
     }
+    fn child_count(&self) -> u64 {
+        self.row
+            .get_ref(3)
+            .ok()
+            .and_then(|v| v.as_i64().ok())
+            .unwrap_or_default()
+            .max(0) as u64
+    }
 }
 
 impl DatabaseReadSession for SqliteReadSession {
@@ -349,9 +357,12 @@ impl DatabaseReadSession for SqliteReadSession {
         F: for<'a> FnMut(Self::Directory<'a>) -> Result<()>,
     {
         let filter = MimeFilter::parse(mime_family);
-        let (sql, params) = directory_listing_sql(canonical_parent, &filter);
+        let DirectoryListingSql {
+            select: sql,
+            count: count_sql,
+            params,
+        } = directory_listing_sql(canonical_parent, &filter);
 
-        let count_sql = format!("SELECT COUNT(*) FROM ({sql})");
         let matched: i64 = self
             .connection
             .prepare_cached(&count_sql)?
@@ -465,42 +476,93 @@ impl DatabaseReadSession for SqliteReadSession {
 /// ancestry, so every count is recursive. The prefix branch has no counter to
 /// read and reports 0, which [`DirectoryView::file_count`] documents as
 /// "unknown".
-pub(super) fn directory_listing_sql(
-    parent: &str,
-    filter: &MimeFilter,
-) -> (String, Vec<rusqlite::types::Value>) {
+///
+/// The fourth column is how many objects browsing that directory returns — its
+/// listed subdirectories plus its own matching files, under the same filter —
+/// which is what DIDL's `childCount` means. It is computed per row rather than
+/// maintained, because it is the one number here that is not recursive; both
+/// halves are index seeks, and only the rows of the requested page pay for
+/// them.
+pub(super) fn directory_listing_sql(parent: &str, filter: &MimeFilter) -> DirectoryListingSql {
     use rusqlite::types::Value;
 
+    // Numbered so the filter can be used more than once. A bare `?` appended
+    // after these, as paging does, takes the next number.
     let mut params = vec![Value::Text(parent.to_owned())];
-    let sql = match filter.counter_family() {
+    let (columns, source) = match filter.counter_family() {
         Some(family) => {
             params.push(Value::Text(family.to_owned()));
-            "SELECT directories.path, directories.name, directory_mime_counts.count \
-             FROM directories \
-             JOIN directory_mime_counts \
-               ON directory_mime_counts.dir_path = directories.path \
-             WHERE directories.parent_path = ? \
-               AND directory_mime_counts.family = ? \
-               AND directory_mime_counts.count > 0 \
-             ORDER BY directories.name COLLATE natural_order"
-                .to_owned()
+            let file_filter = match filter {
+                MimeFilter::Any => "",
+                _ => "AND media_files.mime_family = ?2",
+            };
+            (
+                format!(
+                    "directories.path, directories.name, directory_mime_counts.count, \
+                     (SELECT COUNT(*) FROM directories AS child \
+                      JOIN directory_mime_counts AS child_counts \
+                        ON child_counts.dir_path = child.path \
+                      WHERE child.parent_path = directories.path \
+                        AND child_counts.family = ?2 \
+                        AND child_counts.count > 0) \
+                     + (SELECT COUNT(*) FROM media_files \
+                        WHERE media_files.parent_path = directories.path {file_filter})"
+                ),
+                "FROM directories \
+                 JOIN directory_mime_counts \
+                   ON directory_mime_counts.dir_path = directories.path \
+                 WHERE directories.parent_path = ?1 \
+                   AND directory_mime_counts.family = ?2 \
+                   AND directory_mime_counts.count > 0",
+            )
         }
         None => {
             let MimeFilter::Prefix(prefix) = filter else {
                 unreachable!("only a prefix filter lacks a counter family")
             };
             params.push(Value::Text(format!("{}%", query::escape_like(prefix))));
-            "SELECT directories.path, directories.name, 0 FROM directories \
-             WHERE directories.parent_path = ? \
-               AND EXISTS ( \
-                   SELECT 1 FROM media_files \
-                   WHERE media_files.path >= directories.path || '/' \
-                     AND media_files.path <  directories.path || '0' \
-                     AND media_files.mime_type LIKE ? ESCAPE '\\' \
-               ) \
-             ORDER BY directories.name COLLATE natural_order"
-                .to_owned()
+            (
+                "directories.path, directories.name, 0, \
+                 (SELECT COUNT(*) FROM directories AS child \
+                  WHERE child.parent_path = directories.path \
+                    AND EXISTS ( \
+                        SELECT 1 FROM media_files \
+                        WHERE media_files.path >= child.path || '/' \
+                          AND media_files.path <  child.path || '0' \
+                          AND media_files.mime_type LIKE ?2 ESCAPE '\\' \
+                    )) \
+                 + (SELECT COUNT(*) FROM media_files \
+                    WHERE media_files.parent_path = directories.path \
+                      AND media_files.mime_type LIKE ?2 ESCAPE '\\')"
+                    .to_owned(),
+                "FROM directories \
+                 WHERE directories.parent_path = ?1 \
+                   AND EXISTS ( \
+                       SELECT 1 FROM media_files \
+                       WHERE media_files.path >= directories.path || '/' \
+                         AND media_files.path <  directories.path || '0' \
+                         AND media_files.mime_type LIKE ?2 ESCAPE '\\' \
+                   )",
+            )
         }
     };
-    (sql, params)
+    DirectoryListingSql {
+        select: format!(
+            "SELECT {columns} {source} ORDER BY directories.name COLLATE natural_order"
+        ),
+        // Counted from the bare source, so the per-row child counts are not
+        // computed for rows nobody will see.
+        count: format!("SELECT COUNT(*) {source}"),
+        params,
+    }
+}
+
+/// The statements behind one directory listing, sharing their parameters.
+pub(super) struct DirectoryListingSql {
+    /// Rows of path, name, recursive file count and direct child count, in
+    /// browse order.
+    pub(super) select: String,
+    /// How many rows `select` yields.
+    pub(super) count: String,
+    pub(super) params: Vec<rusqlite::types::Value>,
 }

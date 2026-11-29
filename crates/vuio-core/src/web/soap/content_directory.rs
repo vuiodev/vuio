@@ -59,7 +59,7 @@ impl ContentDirectoryHandler {
         media_type_filter: &str,
         path_prefix_str: &str,
     ) -> Response {
-        use crate::web::xml::generate_browse_response;
+        use crate::web::xml::{generate_container_list_response, ContainerSpec};
 
         let start_time = Instant::now();
 
@@ -135,8 +135,8 @@ impl ContentDirectoryHandler {
         };
 
         // If there are multiple monitored directories and we are at the root, return virtual folders
-        let (subdirectories, files) = if path_prefix_str.is_empty() && monitored_dirs.len() > 1 {
-            let mut subdirs = Vec::new();
+        let containers = if path_prefix_str.is_empty() && monitored_dirs.len() > 1 {
+            let mut containers = Vec::new();
             for (idx, dir) in monitored_dirs.iter().enumerate() {
                 let path = PathBuf::from(&dir.path);
                 if !path.is_dir() || unavailable_roots.contains(&path) {
@@ -146,12 +146,24 @@ impl ContentDirectoryHandler {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| dir.path.clone());
-                subdirs.push(MediaDirectory {
-                    path: PathBuf::from(format!("d{}", idx)),
-                    name,
-                });
+                // Counted exactly as BrowseMetadata counts the same id, so a TV
+                // that reads the number from either place sees one answer.
+                let child_path = format!("d{idx}");
+                let child_count =
+                    count_media_folder_children(state, media_type_filter, &child_path).await;
+                containers.push(
+                    ContainerSpec::folder(
+                        crate::web::xml::directory_container_id(
+                            &params.object_id,
+                            &child_path,
+                            &name,
+                        ),
+                        name,
+                    )
+                    .with_child_count(child_count.max(1)),
+                );
             }
-            (subdirs, Vec::<crate::database::MediaFile>::new())
+            containers
         } else if !browse_path.is_dir()
             || unavailable_roots
                 .iter()
@@ -159,7 +171,7 @@ impl ContentDirectoryHandler {
         {
             // Configured/removable roots are hidden while unavailable. The watcher
             // recovery loop will rescan and republish them when they return.
-            (Vec::new(), Vec::new())
+            Vec::new()
         } else {
             // Apply canonical path normalization to match how paths are stored in the database
             let canonical_browse_path = match state
@@ -252,29 +264,24 @@ impl ContentDirectoryHandler {
         };
 
         debug!(
-            "Browse request for '{}' (filter: '{}') returned {} subdirs, {} files",
+            "Browse request for '{}' (filter: '{}') returned {} virtual containers",
             browse_path.display(),
             media_type_filter,
-            subdirectories.len(),
-            files.len()
+            containers.len()
         );
 
         // This fallback is used only for virtual/unavailable roots. Persisted
         // directory and file listings return through the indexed visitor above.
-        let total_matches = subdirectories.len();
+        let total_matches = containers.len();
         let page = browse_page_bounds(params, total_matches);
-        let starting_index = page.start;
-        let end_index = page.end;
-        let paginated_subdirs = &subdirectories[page];
-
         debug!(
-            "Returning paginated results: {} subdirs, {} files (index {}-{} of {})",
-            paginated_subdirs.len(),
-            0,
-            starting_index,
-            end_index,
+            "Returning paginated results: {} containers (index {}-{} of {})",
+            page.len(),
+            page.start,
+            page.end,
             total_matches
         );
+        let paginated = &containers[page];
 
         // Record atomic performance metrics
         let response_time = start_time.elapsed().as_micros() as u64;
@@ -283,16 +290,9 @@ impl ContentDirectoryHandler {
             .record_browse_request(response_time, cache_hit);
         state.web_metrics.record_directory_listing(response_time);
 
-        let server_ip = state.get_server_ip();
-        let response = generate_browse_response(
-            &params.object_id,
-            paginated_subdirs,
-            &[],
-            state,
-            &server_ip,
-            total_matches,
-        )
-        .await;
+        let context = render_context(state).await;
+        let response =
+            generate_container_list_response(&params.object_id, paginated, total_matches, &context);
 
         // Cache insert
         {
@@ -318,41 +318,27 @@ impl ContentDirectoryHandler {
     }
 
     /// Handle root browse request (ObjectID "0")
-    pub(super) async fn handle_root_browse<D: DatabaseManager>(
+    pub(super) async fn handle_root_browse<D: DatabaseManager + 'static>(
         params: &BrowseParams,
         state: &AppState<D>,
     ) -> Response {
-        use crate::web::xml::generate_browse_response;
+        use crate::web::xml::{generate_container_list_response, ContainerSpec};
 
-        let containers = [
-            MediaDirectory {
-                path: PathBuf::from("video"),
-                name: "Video".to_string(),
-            },
-            MediaDirectory {
-                path: PathBuf::from("audio"),
-                name: "Music".to_string(),
-            },
-            MediaDirectory {
-                path: PathBuf::from("image"),
-                name: "Pictures".to_string(),
-            },
-            MediaDirectory {
-                path: PathBuf::from("radio"),
-                name: "Radio".to_string(),
-            },
+        const ROOTS: [(&str, &str); 4] = [
+            ("video", "Video"),
+            ("audio", "Music"),
+            ("image", "Pictures"),
+            ("radio", "Radio"),
         ];
-        let page = browse_page_bounds(params, containers.len());
-        let server_ip = state.get_server_ip();
-        let response = generate_browse_response(
-            "0",
-            &containers[page],
-            &[],
-            state,
-            &server_ip,
-            containers.len(),
-        )
-        .await;
+        let page = browse_page_bounds(params, ROOTS.len());
+        let mut containers = Vec::with_capacity(page.len());
+        for (id, title) in &ROOTS[page] {
+            // The same count BrowseMetadata reports for the id.
+            let (_, _, _, child_count) = resolve_container_metadata(id, state).await;
+            containers.push(ContainerSpec::folder(*id, *title).with_child_count(child_count));
+        }
+        let context = render_context(state).await;
+        let response = generate_container_list_response("0", &containers, ROOTS.len(), &context);
         (
             StatusCode::OK,
             [

@@ -16,6 +16,7 @@ mod rendering;
 
 pub use browse::*;
 pub use descriptions::*;
+pub(crate) use rendering::directory_container_id;
 // `AdvertResource` is only spelled by the code that builds an advert, which is
 // behind `transcode`; it stays exported so the XML writers' vocabulary is one
 // list rather than a conditional one.

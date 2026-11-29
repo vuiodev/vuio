@@ -416,7 +416,7 @@ pub(super) fn write_container<W: std::fmt::Write>(
 }
 
 /// Derive the object id a filesystem-backed subdirectory browses under.
-pub(super) fn directory_container_id(object_id: &str, path: &str, name: &str) -> String {
+pub(crate) fn directory_container_id(object_id: &str, path: &str, name: &str) -> String {
     if path.starts_with("audio/")
         || path.starts_with("video/")
         || path.starts_with("image/")
@@ -443,10 +443,16 @@ pub(super) fn write_directory<W: std::fmt::Write, D: DirectoryView>(
     container: &D,
     context: &BrowseRenderContext,
 ) -> std::fmt::Result {
+    // A listed directory always holds something, so a backend that cannot
+    // count (0) keeps the folder's non-empty default rather than claiming empty.
+    let child_count = usize::try_from(container.child_count())
+        .unwrap_or(usize::MAX)
+        .max(1);
     let spec = ContainerSpec::folder(
         directory_container_id(object_id, container.path(), container.name()),
         container.name(),
-    );
+    )
+    .with_child_count(child_count);
     write_container(
         output,
         &spec,

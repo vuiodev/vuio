@@ -52,10 +52,10 @@ impl SqliteDatabase {
         let filter = mime_filter.to_owned();
 
         self.execute_read(move |connection| {
-            let (sql, params) = directory_listing_sql(&parent, &MimeFilter::parse(Some(&filter)));
-            let mut statement = connection.prepare_cached(&sql)?;
+            let listing = directory_listing_sql(&parent, &MimeFilter::parse(Some(&filter)));
+            let mut statement = connection.prepare_cached(&listing.select)?;
             let directories = statement
-                .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+                .query_map(rusqlite::params_from_iter(listing.params.iter()), |row| {
                     let path: String = row.get(0)?;
                     let name: String = row.get(1)?;
                     Ok(MediaDirectory {

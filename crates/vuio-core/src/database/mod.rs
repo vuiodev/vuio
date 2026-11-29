@@ -659,6 +659,14 @@ pub trait DirectoryView {
     fn file_count(&self) -> u64 {
         0
     }
+    /// How many objects browsing this directory returns: its subdirectories
+    /// that hold matching media plus its own matching files, or 0 when the
+    /// backing query cannot say. This is DIDL's `childCount`, which TVs show
+    /// as the folder's item count. Direct children only, unlike
+    /// [`Self::file_count`]: a folder of 40 season folders has 40 items.
+    fn child_count(&self) -> u64 {
+        0
+    }
 }
 
 impl DirectoryView for MediaDirectory {
