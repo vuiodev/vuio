@@ -1,0 +1,16 @@
+[package]
+name = "m3u-refresh"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+# Keep only channels whose group matches a regular expression: the same plugin
+# with one ordinary dependency, to show how module cost scales with code size.
+regex = ["dep:regex"]
+
+[dependencies]
+regex = { version = "1", optional = true }

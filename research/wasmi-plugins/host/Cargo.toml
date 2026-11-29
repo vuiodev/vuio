@@ -1,0 +1,26 @@
+[package]
+name = "plugin-host"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+default = ["wasmi"]
+# `std` for the host, `validate` because plugins are untrusted input, and the
+# default dispatch. Left out of wasmi's defaults: `wat` (a text-format parser
+# nobody needs at runtime) and `memory64`.
+wasmi = ["dep:wasmi"]
+# The HTTP client a remote-playlist plugin would call through, configured as
+# vuio-core's `mediainfo` feature configures it.
+http = ["dep:reqwest", "dep:rustls", "dep:tokio"]
+# Run the measurements inside a live VuIO, linked with vuio-core's default
+# features — exactly what the shipped `vuio` binary links.
+vuio = ["dep:vuio-core", "dep:tokio"]
+
+[dependencies]
+wasmi = { version = "2.0.4", default-features = false, features = ["std", "validate", "auto-dispatch"], optional = true }
+libc = "0.2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+tokio = { version = "1", features = ["rt", "rt-multi-thread"], optional = true }
+vuio-core = { path = "../../../crates/vuio-core", optional = true }

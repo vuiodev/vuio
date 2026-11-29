@@ -1,0 +1,21 @@
+# A standalone workspace: nothing here is part of the VuIO build, and CI never
+# compiles it. See README.md for what it measures and how to run it.
+[workspace]
+resolver = "2"
+members = ["host", "plugin"]
+
+# The same release profile as the VuIO workspace, so binary-size deltas measured
+# here are the deltas the shipped binary would see.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = 0
+strip = true
+overflow-checks = false
+
+# Plugins are shipped as files and parsed at load time, so they are built for
+# size, as wasm modules usually are.
+[profile.release.package.m3u-refresh]
+opt-level = "s"
