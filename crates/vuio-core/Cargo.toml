@@ -1,6 +1,6 @@
 [package]
 name = "vuio-core"
-version = "0.0.51"
+version = "0.0.52"
 edition = "2021"
 rust-version = "1.98"
 authors = ["vyrti"]
@@ -150,9 +150,9 @@ unstable-internals = []
 
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }
-tokio = { version = "1.53", features = ["rt-multi-thread", "net", "fs", "time", "sync", "macros", "io-util"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "fs", "time", "sync", "macros", "io-util"] }
 serde = { version = "1.0", features = ["derive"] }
-uuid = { version = "1.26", features = ["v4"] }
+uuid = { version = "1.29", features = ["v4"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 thiserror = "2.0"
 anyhow = "1.0"
@@ -165,7 +165,7 @@ libc = "0.2"
 chrono = { version = "0.4", features = ["serde"] }
 notify = "8.2"
 notify-debouncer-full = "0.7"
-toml = "1.1"
+toml = "1.2"
 toml_edit = "0.25"
 serde_json = "1.0"
 dirs = "7.0"
@@ -173,7 +173,7 @@ hostname = "0.4"
 ipnet = "2.12"
 http = "1.5"
 http-body-util = "0.1"
-hyper = { version = "1.11", features = ["client", "http1"] }
+hyper = { version = "1.13", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 bytes = "1.12"
 base64 = { version = "0.23", optional = true }
@@ -187,7 +187,7 @@ sysinfo = { version = "0.39", default-features = false, features = ["system", "d
 socket2 = { version = "0.6", features = ["all"] }
 mdns-sd = { version = "0.21", default-features = false, features = ["async"] }
 vuio-cast = { path = "../vuio-cast", version = "0.0.4", default-features = false, optional = true }
-vuio-web = { path = "../vuio-web", version = "0.0.51", optional = true }
+vuio-web = { path = "../vuio-web", version = "0.0.52", optional = true }
 jwalk = "0.9"
 tokio-stream = "0.1"
 hap-crypto = { version = "1.4", optional = true }
@@ -226,13 +226,13 @@ windows = { version = "0.62", features = [
 ] }
 
 [dev-dependencies]
-tokio = { version = "1.53", features = ["test-util"] }
+tokio = { version = "1.54", features = ["test-util"] }
 # `default-features = false` is load-bearing. Cargo unifies a package's own
 # dev-dependency on itself back into the package, so without it every test
 # build turned the default features back on — `--no-default-features` compiled
 # the web UI and every decoder regardless, and the feature matrix could not
 # check the minimal builds it exists to check.
-vuio-core = { path = ".", version = "0.0.51", default-features = false, features = [
+vuio-core = { path = ".", version = "0.0.52", default-features = false, features = [
     "unstable-internals",
 ] }
 # Symphonia reads tags but cannot write them, and the audio tests build their
