@@ -423,7 +423,10 @@ echo ""
 echo -e "${YELLOW}--- Building RPM Package ---${NC}"
 
 echo "Building RPM package for target architecture: $ARCHITECTURE..."
-rpmbuild --target "$ARCHITECTURE" --define "_topdir $RPM_ROOT" -bb "$RPM_ROOT/SPECS/${PACKAGE_NAME}.spec"
+# No -debuginfo subpackage: the release binary ships stripped, so newer
+# rpmbuild (the runner's) would make an empty one and fail the build on
+# "Empty %files file debugfiles.list".
+rpmbuild --target "$ARCHITECTURE" --define "_topdir $RPM_ROOT" --define "debug_package %{nil}" -bb "$RPM_ROOT/SPECS/${PACKAGE_NAME}.spec"
 
 # Find the generated RPM
 RPM_FILE=$(find "$RPM_ROOT/RPMS" -name "*.rpm" -type f)
