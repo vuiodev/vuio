@@ -1,3 +1,14 @@
+# Where the server binary comes from.
+#
+#   source    (default) compile it here, in the stages below. `docker build .`
+#             from a checkout needs nothing else.
+#   prebuilt  copy a static musl binary from the build context instead, at
+#             docker-bin/vuio-<arch> (vuio-amd64, vuio-arm64). This is what the
+#             release workflow does with the binaries it has already built and
+#             published, so the image takes seconds and nothing is compiled
+#             twice. BuildKit skips the compile stages entirely in this mode.
+ARG VUIO_BINARY=source
+
 # ---- Chef Stage ----
 FROM rust:1-alpine AS chef
 RUN apk add --no-cache musl-dev perl build-base cmake
@@ -52,6 +63,16 @@ RUN RUST_TARGET=$(cat /tmp/rust_target) && \
     cargo build --release --locked --target $RUST_TARGET --package vuio-cli --bin vuio $VUIO_CARGO_FLAGS && \
     cp target/$RUST_TARGET/release/vuio /tmp/vuio
 
+# ---- Binary Stage ----
+FROM scratch AS binary-source
+COPY --from=builder /tmp/vuio /vuio
+
+FROM scratch AS binary-prebuilt
+ARG TARGETARCH
+COPY docker-bin/vuio-${TARGETARCH} /vuio
+
+FROM binary-${VUIO_BINARY} AS binary
+
 # ---- Final Stage ----
 FROM alpine:latest
 
@@ -64,8 +85,8 @@ RUN addgroup -g 1000 vuio && adduser -u 1000 -G vuio -s /bin/sh -D vuio
 # Create directories for the application, config, and media
 RUN mkdir -p /app /config /media
 
-# Copy the binary from the builder stage
-COPY --from=builder /tmp/vuio /app/vuio
+# Copy the binary, compiled or prebuilt (see VUIO_BINARY at the top)
+COPY --from=binary /vuio /app/vuio
 
 # Make sure the binary is executable
 RUN chmod +x /app/vuio

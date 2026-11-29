@@ -29,15 +29,16 @@ const CHECKSUM_ASSET: &str = "SHA256SUMS";
 /// Helper function to detect the correct asset name for the current platform
 fn get_target_asset_name() -> Option<&'static str> {
     if cfg!(target_os = "linux") {
-        if cfg!(target_arch = "x86_64") {
-            Some("vuio-linux-x86_64.tar.gz")
+        let arch = if cfg!(target_arch = "x86_64") {
+            "x86_64"
         } else if cfg!(target_arch = "aarch64") {
-            Some("vuio-linux-arm64.tar.gz")
+            "aarch64"
         } else if cfg!(target_arch = "arm") {
-            Some("vuio-linux-armv7.tar.gz")
+            "arm"
         } else {
-            None
-        }
+            return None;
+        };
+        linux_asset_name(arch, cfg!(target_env = "musl"))
     } else if cfg!(target_os = "windows") {
         if cfg!(target_arch = "x86_64") {
             Some("vuio-windows-x86_64.exe")
@@ -56,6 +57,23 @@ fn get_target_asset_name() -> Option<&'static str> {
         }
     } else {
         None
+    }
+}
+
+/// The Linux release asset for a CPU architecture (`target_arch` spelling).
+///
+/// A musl build only ever replaces itself with a musl build. It runs where
+/// glibc is absent — the Docker image and the Alpine packages are both
+/// Alpine — so the glibc binary it would otherwise fetch would not start.
+/// There is no musl build for 32-bit arm, so that one is not updated at all.
+fn linux_asset_name(arch: &str, musl: bool) -> Option<&'static str> {
+    match (arch, musl) {
+        ("x86_64", false) => Some("vuio-linux-x86_64.tar.gz"),
+        ("x86_64", true) => Some("vuio-linux-musl-x86_64.tar.gz"),
+        ("aarch64", false) => Some("vuio-linux-arm64.tar.gz"),
+        ("aarch64", true) => Some("vuio-linux-musl-arm64.tar.gz"),
+        ("arm", false) => Some("vuio-linux-armv7.tar.gz"),
+        _ => None,
     }
 }
 
@@ -442,8 +460,36 @@ fn staging_path(current_exe: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_newer_version, staging_path};
+    use super::{is_newer_version, linux_asset_name, staging_path};
     use std::path::Path;
+
+    /// A musl binary used to update itself to the glibc one, which does not
+    /// start on Alpine. The names are the ones the release workflow publishes.
+    #[test]
+    fn a_linux_build_updates_to_a_binary_for_its_own_libc() {
+        assert_eq!(
+            linux_asset_name("x86_64", false),
+            Some("vuio-linux-x86_64.tar.gz")
+        );
+        assert_eq!(
+            linux_asset_name("aarch64", false),
+            Some("vuio-linux-arm64.tar.gz")
+        );
+        assert_eq!(
+            linux_asset_name("arm", false),
+            Some("vuio-linux-armv7.tar.gz")
+        );
+        assert_eq!(
+            linux_asset_name("x86_64", true),
+            Some("vuio-linux-musl-x86_64.tar.gz")
+        );
+        assert_eq!(
+            linux_asset_name("aarch64", true),
+            Some("vuio-linux-musl-arm64.tar.gz")
+        );
+        assert_eq!(linux_asset_name("arm", true), None, "no musl armv7 build");
+        assert_eq!(linux_asset_name("riscv64", false), None);
+    }
 
     /// Nothing about the download used to be checked beyond its HTTP status.
     #[test]

@@ -157,11 +157,13 @@ sudo pacman -U vuio-*.pkg.tar.zst
 For Linux distributions without `glibc` 2.31+ (such as Alpine Linux, CentOS 7, RHEL 7, or lightweight embedded Linux), use our statically linked `musl` binaries:
 
 ```bash
-# Download musl release tarball (x86_64)
-curl -sSL -o vuio.tar.gz https://github.com/vuiodev/vuio/releases/latest/download/vuio-linux-x86_64.tar.gz
+# Download musl release tarball (x86_64; on 64-bit ARM use vuio-linux-musl-arm64.tar.gz)
+curl -sSL -o vuio.tar.gz https://github.com/vuiodev/vuio/releases/latest/download/vuio-linux-musl-x86_64.tar.gz
 tar -xvf vuio.tar.gz
 sudo mv vuio /usr/local/bin/
 ```
+
+`vuio --update` on a musl binary fetches the musl build again, never the glibc one.
 
 ---
 
