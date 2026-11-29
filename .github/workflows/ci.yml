@@ -842,9 +842,13 @@ jobs:
       contents: write
 
     steps:
+      # Only the binaries: other jobs upload artifacts of their own (the
+      # Docker build records did, and could not be downloaded), and anything
+      # matched here becomes a release asset.
       - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: release-artifact-*
           path: release-artifacts
 
       # `--update` verifies what it downloads against this before it installs it,
@@ -892,6 +896,9 @@ jobs:
       contents: read
       packages: write
     env:
+      # build-push-action uploads a build record per build as an artifact of
+      # this run, which the release job then tried to download as an asset.
+      DOCKER_BUILD_RECORD_UPLOAD: false
       PUBLISH: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && (github.event.inputs.task_to_run == 'release' || github.event.inputs.task_to_run == 'docker')) }}
 
     steps:
@@ -1125,9 +1132,13 @@ jobs:
             echo "TAG=${{ github.ref_name }}" >> $GITHUB_OUTPUT
           fi
 
+      # Only the binaries: other jobs upload artifacts of their own (the
+      # Docker build records did, and could not be downloaded), and anything
+      # matched here becomes a release asset.
       - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: release-artifact-*
           path: release-artifacts
 
       - name: Checkout Homebrew Tap Repo
