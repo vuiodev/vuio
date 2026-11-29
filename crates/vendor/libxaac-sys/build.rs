@@ -188,8 +188,13 @@ fn main() {
         println!("cargo:rustc-link-lib={link_kind}=xaacdec");
     }
 
+    // musl has no separate libm: the math functions are in its libc, which
+    // rustc links statically from its own copy. Asking for `-lm` there makes
+    // the linker go looking, and on a glibc host it finds glibc's static
+    // libm.a, whose objects reference glibc's `errno` and fail to link.
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if target_os != "windows" {
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_os != "windows" && target_env != "musl" {
         println!("cargo:rustc-link-lib=m");
     }
 }
