@@ -1,9 +1,21 @@
 mod cli;
+#[cfg(target_os = "linux")]
+mod container;
 mod mcp;
 mod update;
 
-#[tokio::main(flavor = "multi_thread")]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    // Before the runtime exists: changing user once worker threads are running
+    // would leave the process half one user and half the other.
+    #[cfg(target_os = "linux")]
+    container::drop_root_to_puid()?;
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run())
+}
+
+async fn run() -> anyhow::Result<()> {
     rustls::crypto::ring::default_provider()
         .install_default()
         .expect("Failed to install rustls crypto provider");

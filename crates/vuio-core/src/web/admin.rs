@@ -517,6 +517,7 @@ const MCP_FIELDS: &[FieldSpec] = &[
     ),
 ];
 
+#[cfg(feature = "mediainfo")]
 const MEDIAINFO_FIELDS: &[FieldSpec] = &[
     noted(
         optional(
@@ -658,6 +659,9 @@ const SECTIONS: &[SectionSpec] = &[
         directories: false,
         panel: false,
     },
+    // Only in a build that can fetch: without it the section's settings would
+    // do nothing and its panel would wait forever on a route that is not there.
+    #[cfg(feature = "mediainfo")]
     SectionSpec {
         id: "mediainfo",
         title: "MediaInfo",
@@ -1254,6 +1258,12 @@ mod tests {
         for leaf in &leaves {
             // The libraries array has its own editor rather than one spec per entry.
             if leaf.starts_with("media.directories") {
+                continue;
+            }
+            // A build without the media info fetch keeps the `[mediainfo]` table,
+            // so a file written by one that has it still loads, but offers no
+            // settings for a feature it does not have.
+            if cfg!(not(feature = "mediainfo")) && leaf.starts_with("mediainfo.") {
                 continue;
             }
             assert!(

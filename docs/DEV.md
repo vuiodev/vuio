@@ -2,7 +2,50 @@
 
 ## Docker Build and Publish
 
-The project includes a script for building and publishing multi-architecture Docker images to GitHub Container Registry.
+### Releases
+
+The release workflow publishes the image itself; nothing needs building
+locally. A `v*` tag builds static musl binaries for x86_64 and arm64
+(`build_musl` in `.github/workflows/ci.yml`, also published as
+`vuio-linux-musl-x86_64.tar.gz` and `vuio-linux-musl-arm64.tar.gz`), and
+`docker_image` copies them into the image (`FROM scratch`) instead of
+compiling, starts each platform with host networking, checks that it drops root,
+serves HTTP and answers an SSDP search, and pushes `ghcr.io/vuiodev/vuio` with
+the version in both spellings and as `latest` (for `v1.2.3`: `1.2.3`, `v1.2.3`,
+`1.2`, `latest`). The Helm chart is published after it.
+
+Every pull request runs the same two jobs without pushing. To publish the image
+again for an existing tag, run the workflow manually with the `docker` task and
+that tag, from that tag.
+
+### Building the image from prebuilt binaries
+
+`--build-arg VUIO_BINARY=prebuilt` makes the Dockerfile copy
+`docker-bin/vuio-amd64` and `docker-bin/vuio-arm64` from the build context and
+skip the Rust stages entirely, so the build takes seconds:
+
+```bash
+TAG=v1.2.3
+mkdir -p docker-bin
+curl -sSL "https://github.com/vuiodev/vuio/releases/download/$TAG/vuio-linux-musl-x86_64.tar.gz" | tar -xzO vuio > docker-bin/vuio-amd64
+curl -sSL "https://github.com/vuiodev/vuio/releases/download/$TAG/vuio-linux-musl-arm64.tar.gz" | tar -xzO vuio > docker-bin/vuio-arm64
+chmod +x docker-bin/*
+
+docker buildx build --platform linux/amd64,linux/arm64 --build-arg VUIO_BINARY=prebuilt -t vuio:local .
+# or, with Apple's container CLI:
+container build --arch amd64 --arch arm64 --build-arg VUIO_BINARY=prebuilt -t vuio:local .
+```
+
+The binaries must be the static musl builds: the image is `FROM scratch`, with
+no libc at all for anything else to load.
+
+### Building the image from source
+
+Without `VUIO_BINARY`, the Dockerfile compiles the server inside the build, as
+`docker build .` from a checkout expects. It is slow, but it is the way to a
+trimmed image (see `VUIO_CARGO_FLAGS` in the Dockerfile).
+
+The project includes a script for building from source and publishing multi-architecture Docker images to GitHub Container Registry.
 
 ### Script Location
 

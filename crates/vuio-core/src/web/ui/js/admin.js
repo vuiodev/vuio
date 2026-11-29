@@ -51,10 +51,13 @@ async function loadAdminConfig() {
         renderAdmin();
         // Providers and job progress come from a second endpoint, and a failure
         // there must not take the settings screen down with it — the panel renders
-        // its own loading state until this lands.
-        loadMediaInfo()
-            .then(renderAdmin)
-            .catch(() => {});
+        // its own loading state until this lands. A build without the media info
+        // fetch sends no section with a panel, and has no endpoint to ask.
+        if (adminData.sections.some((section) => section.panel)) {
+            loadMediaInfo()
+                .then(renderAdmin)
+                .catch(() => {});
+        }
     } catch (error) {
         const body = document.getElementById('admin-pane-body');
         body.replaceChildren();

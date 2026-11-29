@@ -43,3 +43,6 @@ Icon?
 
 # Built MCP bundle, produced by claude/mcpb/build.sh
 claude/mcpb/dist/
+
+# Prebuilt binaries for `docker build --build-arg VUIO_BINARY=prebuilt`
+/docker-bin/

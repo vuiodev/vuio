@@ -5,7 +5,17 @@ impl LinuxNetworkManager {
     pub(super) async fn get_linux_interfaces(&self) -> PlatformResult<Vec<NetworkInterface>> {
         let mut interfaces = Vec::new();
 
-        // Try to use ip command first (more modern)
+        // Ask the kernel first. Everything after this runs the `ip` command,
+        // which a minimal container image does not have.
+        match self.getifaddrs_interfaces() {
+            Ok(found) if found.iter().any(|i| !i.ip_address.is_loopback()) => {
+                return Ok(found);
+            }
+            Ok(_) => debug!("getifaddrs reported no non-loopback IPv4 interface"),
+            Err(e) => debug!("getifaddrs failed: {e}"),
+        }
+
+        // Then the ip command
         if let Ok(ip_interfaces) = self.parse_ip_command_output().await {
             if !ip_interfaces.is_empty() {
                 return Ok(ip_interfaces);
@@ -68,7 +78,11 @@ impl LinuxNetworkManager {
             let line = line.trim();
 
             // Interface line: "2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc pfifo_fast state UP group default qlen 1000"
-            if let Some((_, interface)) = line.split_once(':') {
+            // It starts with the interface's index. Trimmed, a MAC address line
+            // ("link/ether fe:8a:17:93:83:58 brd ...") has two colons as well,
+            // and used to be taken for an interface named "8a".
+            let is_header = line.as_bytes().first().is_some_and(u8::is_ascii_digit);
+            if let Some((_, interface)) = line.split_once(':').filter(|_| is_header) {
                 if let Some((interface_name, _)) = interface.split_once(':') {
                     // Save previous interface with the best IP
                     if let Some(name) = &current_interface {
@@ -487,5 +501,64 @@ impl LinuxNetworkManager {
         }
 
         namespaces
+    }
+}
+
+impl LinuxNetworkManager {
+    /// Interfaces and their IPv4 addresses straight from the kernel
+    /// (`getifaddrs(3)`), with the UP and MULTICAST flags the SSDP socket filters
+    /// on. Chosen like `parse_ip_addr_output`: loopback interfaces are left out,
+    /// and an interface with several addresses is listed once, with its first.
+    pub(super) fn getifaddrs_interfaces(&self) -> std::io::Result<Vec<NetworkInterface>> {
+        let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+        // SAFETY: `head` is a valid out-pointer; on success it holds a list that
+        // getifaddrs allocated, released below with freeifaddrs and only then.
+        if unsafe { libc::getifaddrs(&mut head) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+
+        let mut interfaces: Vec<NetworkInterface> = Vec::new();
+        let mut entry = head;
+        while !entry.is_null() {
+            // SAFETY: `entry` is a node of that list, valid until freeifaddrs.
+            let ifa = unsafe { &*entry };
+            entry = ifa.ifa_next;
+            if ifa.ifa_addr.is_null() || ifa.ifa_name.is_null() {
+                continue;
+            }
+            // SAFETY: a non-null `ifa_addr` points to a sockaddr of the family
+            // it names, and AF_INET means a sockaddr_in.
+            let ip = unsafe {
+                if i32::from((*ifa.ifa_addr).sa_family) != libc::AF_INET {
+                    continue;
+                }
+                let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                std::net::Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr))
+            };
+            // SAFETY: `ifa_name` is a NUL-terminated string owned by the list.
+            let name = unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) }
+                .to_string_lossy()
+                .into_owned();
+            let flags = ifa.ifa_flags;
+            if flags & libc::IFF_LOOPBACK as libc::c_uint != 0 || name.starts_with("lo") {
+                continue;
+            }
+            if interfaces.iter().any(|known| known.name == name) {
+                continue;
+            }
+            interfaces.push(NetworkInterface {
+                interface_type: self.determine_linux_interface_type(&name),
+                name,
+                ip_address: IpAddr::V4(ip),
+                is_loopback: false,
+                is_up: flags & libc::IFF_UP as libc::c_uint != 0,
+                supports_multicast: flags & libc::IFF_MULTICAST as libc::c_uint != 0,
+            });
+        }
+
+        // SAFETY: `head` came from the successful getifaddrs above, and nothing
+        // borrowed from the list outlives this.
+        unsafe { libc::freeifaddrs(head) };
+        Ok(interfaces)
     }
 }

@@ -37,7 +37,6 @@ default = [
     "diagnostics",
     "mcp",
     "metadata",
-    "mediainfo",
     "transcode-ac3",
     "transcode-dts",
     "transcode-aac",
@@ -92,8 +91,9 @@ demux = ["dep:symphonia"]
 # original dashboard. Opt in with `--features vuio-core/web-ui`.
 #
 # It implies `radio` because the app's Radio page is the only console for
-# broadcast stations; the original dashboard has none.
-web-ui = ["dep:vuio-web", "dashboard", "radio"]
+# broadcast stations; the original dashboard has none. It implies `mediainfo`
+# because the app is what shows the posters, synopses and ratings that fetches.
+web-ui = ["dep:vuio-web", "dashboard", "radio", "mediainfo"]
 
 # Broadcast stations: the server plays a queue of library folders as a live
 # MP3/AAC stream, lists them for listeners and other VuIO servers, and puts
@@ -112,9 +112,11 @@ radio = []
 # no TLS, no redirects and no name resolution, which is right for talking to a TV
 # on the same subnet and useless for talking to musicbrainz.org.
 #
-# On by default because the dashboard section has to be visible for anyone to find
-# the feature, and nothing here opens a socket until the operator presses the
-# button. Drop it for a build that must never reach the internet.
+# Off by default, and turned on by `web-ui`: the browser app is where what it
+# fetches is shown, so a default build never leaves the LAN. A TV browsing over
+# DLNA keeps the file's own tags and its sidecar and embedded artwork; what it
+# loses is the downloaded poster, the last fallback of `/media/{id}/cover`. Even
+# when built in, nothing here opens a socket until the operator presses the button.
 mediainfo = ["dep:reqwest"]
 
 # Decode AC-3, E-AC-3 and DTS so a TV that cannot play them is offered a second,
