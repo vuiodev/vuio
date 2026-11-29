@@ -692,6 +692,90 @@ pub async fn directory_visitor_orders_and_pages<B: DatabaseBackend>() {
     );
 }
 
+/// A listed directory's `child_count` is what browsing it returns under the
+/// same filter: its listed subdirectories plus its own matching files — not one,
+/// and not the recursive file count.
+pub async fn directory_visitor_reports_direct_child_counts<B: DatabaseBackend>() {
+    let temp = tempfile::tempdir().unwrap();
+    let database = open::<B>(&temp, "child-counts").await;
+
+    let poster = MediaFile::new(
+        PathBuf::from("/media/Show/poster.jpg"),
+        1,
+        "image/jpeg".to_string(),
+    );
+    database
+        .bulk_store_media_files(&[
+            video("/media/Show/S01/e01.mkv", 1),
+            video("/media/Show/S01/e02.mkv", 1),
+            video("/media/Show/S02/e01.mkv", 1),
+            video("/media/Show/trailer.mkv", 1),
+            poster,
+            audio("/media/Show/Soundtrack/theme.mp3", 1),
+        ])
+        .await
+        .unwrap();
+
+    let media = canonical(Path::new("/media"));
+    let show = canonical(Path::new("/media/Show"));
+    // (filter, child count, recursive file count) the "Show" row must carry.
+    let cases: [(Option<&str>, u64, u64); 4] = [
+        // S01, S02 and trailer.mkv; the soundtrack folder holds no video.
+        (Some("video/"), 3, 4),
+        // A longer prefix has no counter, so the file count is unknown.
+        (Some("video/x-matroska"), 3, 0),
+        // Every folder and file.
+        (None, 5, 6),
+        (Some("audio/"), 1, 1),
+    ];
+    for (filter, expected_children, expected_files) in cases {
+        let (listed, browsed) = database
+            .clone()
+            .read({
+                let media = media.clone();
+                let show = show.clone();
+                move |session| {
+                    let mut listed = Vec::new();
+                    session.visit_direct_subdirectories(&media, filter, 0, 10, |directory| {
+                        listed.push((
+                            directory.name().to_owned(),
+                            directory.child_count(),
+                            directory.file_count(),
+                        ));
+                        Ok(())
+                    })?;
+                    let directories = session
+                        .visit_direct_subdirectories(&show, filter, 0, 0, |_| Ok(()))?
+                        .matched;
+                    let files = session
+                        .visit_files(
+                            &MediaFileQuery::Directory {
+                                path: show,
+                                mime_family: filter.map(str::to_owned),
+                            },
+                            0,
+                            0,
+                            |_| Ok(()),
+                        )?
+                        .matched;
+                    Ok((listed, (directories + files) as u64))
+                }
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            listed,
+            [("Show".to_owned(), expected_children, expected_files)],
+            "filter {filter:?}"
+        );
+        assert_eq!(
+            browsed, expected_children,
+            "filter {filter:?}: childCount must match what browsing the folder returns"
+        );
+    }
+}
+
 pub async fn file_visitor_pages_a_directory_in_natural_order<B: DatabaseBackend>() {
     let temp = tempfile::tempdir().unwrap();
     let database = open::<B>(&temp, "ordered-files").await;
@@ -2006,6 +2090,7 @@ macro_rules! backend_conformance_tests {
         conformance_case!(music_categories_group_and_count);
         conformance_case!(removing_the_last_tagged_record_empties_its_categories);
         conformance_case!(directory_visitor_orders_and_pages);
+        conformance_case!(directory_visitor_reports_direct_child_counts);
         conformance_case!(file_visitor_pages_a_directory_in_natural_order);
         conformance_case!(album_tracks_order_by_track_number);
         conformance_case!(album_tracks_order_by_disc_then_track);
