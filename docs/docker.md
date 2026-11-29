@@ -7,6 +7,12 @@ VuIO publishes official multi-architecture container images to GitHub Container 
 > VuIO can share UDP port 1900 with other multicast-aware SSDP services that enable compatible socket reuse. A service that reserves the port exclusively will still prevent SSDP discovery from starting.
 > Docker for macOS runs inside a lightweight virtual machine that blocks host multicast routing; on macOS, running the native binary (`brew install vuio`) is recommended for DLNA discovery.
 
+### What is in the image
+
+The image is `FROM scratch`: the static VuIO binary, a CA bundle, `/tmp`, and the `/config`, `/data` and `/media` mount points — no shell, no package manager, no libc. `docker exec … sh` has nothing to run; use `docker logs` to see what the server is doing.
+
+It starts as root and, before doing anything else, gives `/config`, `/data` and the directory of `VUIO_DB_PATH` to `PUID:PGID` (default `1000:1000`), then drops to that user. That is what makes a bind mount Docker had to create (owned by root) writable. Set `PUID`/`PGID` to the owner of your host directories, or `PUID=0` to stay root. Running the container as a user of your own (`--user 1001:1001`, Compose `user:`, a pod's `runAsUser`) skips this: the server runs as that user directly, and the volumes must already be writable by it.
+
 ---
 
 ## Quick Start
@@ -111,6 +117,7 @@ A container is configured via environment variables. In Docker environments, the
 | Variable | Default | Description |
 |---|---|---|
 | `VUIO_IP` | - | **Required.** Host IP for DLNA announcements and stream URLs |
+| `PUID` / `PGID` | `1000` | User and group the server runs as; see [What is in the image](#what-is-in-the-image) |
 | `VUIO_PORT` | `8080` | HTTP streaming and SOAP server port |
 | `VUIO_WEB_PORT` | `8090` | Modern Svelte web interface port |
 | `VUIO_WEB_UI` | `true` | Serve the web UI (`false`/`0`/`off` to disable) |
@@ -135,11 +142,11 @@ A container is configured via environment variables. In Docker environments, the
 | `VUIO_AUTH` | `false` | Enable web dashboard administrative authentication |
 | `VUIO_MANAGEMENT_ENABLED` | `false` | Same as `VUIO_AUTH`; requires admin token |
 | `VUIO_ADMIN_TOKEN` | - | Pre-configured admin password token for sign in |
-| `VUIO_ADMIN_TOKEN_FILE`| - | Read token from file instead of `admin.token` |
+| `VUIO_ADMIN_TOKEN_FILE`| `/config/admin.token` | Where the admin token is read from, and generated on first start |
 | `VUIO_ADMIN_SESSION_TTL_HOURS` | `12` | Web admin session lifetime (hours) |
 | `VUIO_MANAGEMENT_ALLOWED_NETWORKS` | - | Comma-separated CIDRs allowed to reach management endpoints |
 | `VUIO_UPNP_CALLBACK_ALLOWED_NETWORKS`| - | Extra CIDRs allowed as UPnP event callbacks |
-| `VUIO_TMDB_API_KEY` | - | TheMovieDB API key for automatic metadata enrichment |
+| `VUIO_TMDB_API_KEY` | - | TheMovieDB API key for automatic metadata enrichment (builds with the web interface only; the published image has no metadata fetch) |
 | `VUIO_MCP_ENABLED` | `true` | Enable Model Context Protocol AI assistant endpoint (`POST /mcp`) |
 | `VUIO_MCP_READ_ONLY` | `false` | Restrict MCP tools to browsing only (disable casting/mutations) |
 | `VUIO_MCP_REQUIRE_AUTH`| `false` | Require admin token for MCP endpoint even when auth is off |

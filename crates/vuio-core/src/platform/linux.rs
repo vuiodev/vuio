@@ -27,12 +27,20 @@ pub fn get_linux_version() -> PlatformResult<String> {
         }
     }
 
-    // Fallback to uname
-    match std::process::Command::new("uname").args(["-sr"]).output() {
-        Ok(output) if output.status.success() => {
-            let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            Ok(version)
-        }
+    // Fallback to the kernel's own name and release, what `uname -sr` prints.
+    // Read from /proc rather than by running `uname`, which a minimal container
+    // image does not have.
+    let read = |path: &str| {
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    match (
+        read("/proc/sys/kernel/ostype"),
+        read("/proc/sys/kernel/osrelease"),
+    ) {
+        (Some(name), Some(release)) => Ok(format!("{name} {release}")),
         _ => Ok("Linux (unknown version)".to_string()),
     }
 }
@@ -64,13 +72,11 @@ pub fn gather_linux_metadata() -> PlatformResult<HashMap<String, String>> {
         metadata.insert("hostname".to_string(), contents.trim().to_string());
     }
 
-    // Get architecture
-    if let Ok(output) = std::process::Command::new("uname").arg("-m").output() {
-        if output.status.success() {
-            let arch = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            metadata.insert("architecture".to_string(), arch);
-        }
-    }
+    // Architecture, as `uname -m` spells it for the CPUs VuIO is built for.
+    metadata.insert(
+        "architecture".to_string(),
+        std::env::consts::ARCH.to_string(),
+    );
 
     // Check for systemd
     let has_systemd = std::path::Path::new("/run/systemd/system").exists();

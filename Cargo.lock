@@ -3318,6 +3318,7 @@ dependencies = [
  "anyhow",
  "audiotags",
  "clap",
+ "libc",
  "reqwest",
  "rustls",
  "serde",

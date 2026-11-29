@@ -8,8 +8,9 @@ The release workflow publishes the image itself; nothing needs building
 locally. A `v*` tag builds static musl binaries for x86_64 and arm64
 (`build_musl` in `.github/workflows/ci.yml`, also published as
 `vuio-linux-musl-x86_64.tar.gz` and `vuio-linux-musl-arm64.tar.gz`), and
-`docker_image` copies them into the Alpine image instead of compiling, starts
-each platform, checks that it serves, and pushes `ghcr.io/vuiodev/vuio` with
+`docker_image` copies them into the image (`FROM scratch`) instead of
+compiling, starts each platform with host networking, checks that it drops root,
+serves HTTP and answers an SSDP search, and pushes `ghcr.io/vuiodev/vuio` with
 the version in both spellings and as `latest` (for `v1.2.3`: `1.2.3`, `v1.2.3`,
 `1.2`, `latest`). The Helm chart is published after it.
 
@@ -35,7 +36,8 @@ docker buildx build --platform linux/amd64,linux/arm64 --build-arg VUIO_BINARY=p
 container build --arch amd64 --arch arm64 --build-arg VUIO_BINARY=prebuilt -t vuio:local .
 ```
 
-The binaries must be the musl builds: the image is Alpine, which has no glibc.
+The binaries must be the static musl builds: the image is `FROM scratch`, with
+no libc at all for anything else to load.
 
 ### Building the image from source
 

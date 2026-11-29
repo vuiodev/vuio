@@ -913,7 +913,8 @@ jobs:
           chmod +x docker-bin/*
           ls -l docker-bin
 
-      # The arm64 image still runs `apk add` and the arm64 smoke test below.
+      # Only to start the arm64 image in the smoke test: building it runs
+      # nothing under emulation (the Dockerfile's rootfs stage runs natively).
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
 
@@ -946,12 +947,47 @@ jobs:
           tags: vuio:smoke-arm64
           provenance: false
 
+      # The image is FROM scratch: no shell to exec into, so everything is
+      # checked from outside. Host networking, as DLNA is run, so SSDP is real.
       - name: Start each image and check it serves
         run: |
-          smoke() {  # $1 = docker arch, $2 = what uname -m should say
-            local image="vuio:smoke-$1" ready=""
+          cat > "$RUNNER_TEMP/msearch.py" <<'PY'
+          import socket, sys
+          probe = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
+                   "MAN: \"ssdp:discover\"\r\nMX: 1\r\n"
+                   "ST: urn:schemas-upnp-org:device:MediaServer:1\r\n\r\n").encode()
+          sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+          sock.settimeout(1.0)
+          for _ in range(5):
+              sock.sendto(probe, ("239.255.255.250", 1900))
+              try:
+                  while True:
+                      reply = sock.recv(4096).decode(errors="replace")
+                      for line in reply.splitlines():
+                          if line.lower().startswith("location:"):
+                              print(line.split(":", 1)[1].strip())
+                              sys.exit(0)
+              except socket.timeout:
+                  pass
+          sys.exit("no SSDP answer to M-SEARCH")
+          PY
+          smoke() {  # $1 = docker arch, $2 = binary architecture as `file` names it
+            local image="vuio:smoke-$1" ready="" data="$RUNNER_TEMP/data-$1"
             echo "::group::$image"
-            docker run -d --name vuio-smoke --platform "linux/$1" -p 8080:8080 "$image"
+            test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$1"
+            # The binary in it is that architecture's, and static.
+            cid=$(docker create --platform "linux/$1" "$image")
+            docker cp "$cid:/app/vuio" "$RUNNER_TEMP/vuio-$1"
+            docker rm "$cid"
+            info=$(file "$RUNNER_TEMP/vuio-$1")
+            echo "$info"
+            [[ $info == *"$2"* ]]
+            [[ $info == *"static-pie linked"* || $info == *"statically linked"* ]]
+            docker run --rm --platform "linux/$1" "$image" --version
+            # Root-owned, as Docker makes a missing bind-mount source.
+            sudo install -d -o root -g root -m 0755 "$data"
+            docker run -d --name vuio-smoke --platform "linux/$1" --network host \
+              -v "$data:/data" "$image"
             for _ in $(seq 1 90); do
               if curl -fsS -o /dev/null http://127.0.0.1:8080/healthz; then ready=1; break; fi
               sleep 1
@@ -961,16 +997,20 @@ jobs:
               echo "::error::the $1 image never answered /healthz"
               exit 1
             fi
-            test "$(docker exec vuio-smoke uname -m)" = "$2"
-            docker exec vuio-smoke /app/vuio --version
-            # The DLNA device description and the dashboard. (No web interface
-            # on 8090: web-ui is not a default feature.)
+            # It dropped root and took the volume with it.
+            test "$(ps -o uid= -p "$(docker inspect -f '{{.State.Pid}}' vuio-smoke)" | tr -d ' ')" = 1000
+            test "$(sudo stat -c %u:%g "$data/vuio.db")" = 1000:1000
+            # The DLNA device description, the dashboard, and an SSDP search
+            # answered with a LOCATION that serves the description.
             curl -fsS http://127.0.0.1:8080/description.xml | grep '<friendlyName>'
             curl -fsS -o /dev/null http://127.0.0.1:8080/
+            location=$(python3 "$RUNNER_TEMP/msearch.py")
+            echo "SSDP location: $location"
+            curl -fsS "$location" | grep '<friendlyName>'
             docker rm -f vuio-smoke
             echo "::endgroup::"
           }
-          smoke amd64 x86_64
+          smoke amd64 x86-64
           smoke arm64 aarch64
 
       - name: Log in to GitHub Container Registry
