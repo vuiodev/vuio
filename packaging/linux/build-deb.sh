@@ -6,7 +6,7 @@
 set -e
 
 # Configuration
-BINARY_PATH="${1:-../../target/x86_64-unknown-linux-gnu/release/vuio}"
+BINARY_PATH="${1:-../../target/x86_64-unknown-linux-musl/release/vuio}"
 OUTPUT_DIR="${2:-../../builds}"
 VERSION="${3:-0.1.0}"
 ARCHITECTURE="${4:-amd64}"
@@ -27,7 +27,7 @@ function show_help() {
     echo "Usage: $0 [BINARY_PATH] [OUTPUT_DIR] [VERSION] [ARCHITECTURE]"
     echo ""
     echo "Arguments:"
-    echo "  BINARY_PATH   Path to the compiled vuio binary (default: ../../target/x86_64-unknown-linux-gnu/release/vuio)"
+    echo "  BINARY_PATH   Path to the compiled vuio binary (default: ../../target/x86_64-unknown-linux-musl/release/vuio)"
     echo "  OUTPUT_DIR    Output directory for DEB file (default: ../../builds)"
     echo "  VERSION       Version number for the package (default: 0.1.0)"
     echo "  ARCHITECTURE  Target architecture (default: amd64)"
@@ -274,7 +274,6 @@ Version: $VERSION
 Section: net
 Priority: optional
 Architecture: $ARCHITECTURE
-Depends: libc6 (>= 2.17)
 Maintainer: $MAINTAINER
 Description: $DESCRIPTION
  VuIO is a cross-platform DLNA media server that allows you to share

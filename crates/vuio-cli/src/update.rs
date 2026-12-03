@@ -38,7 +38,7 @@ fn get_target_asset_name() -> Option<&'static str> {
         } else {
             return None;
         };
-        linux_asset_name(arch, cfg!(target_env = "musl"))
+        linux_asset_name(arch)
     } else if cfg!(target_os = "windows") {
         if cfg!(target_arch = "x86_64") {
             Some("vuio-windows-x86_64.exe")
@@ -62,17 +62,16 @@ fn get_target_asset_name() -> Option<&'static str> {
 
 /// The Linux release asset for a CPU architecture (`target_arch` spelling).
 ///
-/// A musl build only ever replaces itself with a musl build. It runs where
-/// glibc is absent — the Docker image and the Alpine packages are both
-/// Alpine — so the glibc binary it would otherwise fetch would not start.
-/// There is no musl build for 32-bit arm, so that one is not updated at all.
-fn linux_asset_name(arch: &str, musl: bool) -> Option<&'static str> {
-    match (arch, musl) {
-        ("x86_64", false) => Some("vuio-linux-x86_64.tar.gz"),
-        ("x86_64", true) => Some("vuio-linux-musl-x86_64.tar.gz"),
-        ("aarch64", false) => Some("vuio-linux-arm64.tar.gz"),
-        ("aarch64", true) => Some("vuio-linux-musl-arm64.tar.gz"),
-        ("arm", false) => Some("vuio-linux-armv7.tar.gz"),
+/// Every Linux release binary is static (musl, with nothing to load at run
+/// time), so one asset per architecture serves every distribution. The names
+/// are the ones the glibc builds were published under: an install made from
+/// one of those asks for the same name and moves to the static binary on its
+/// next update.
+fn linux_asset_name(arch: &str) -> Option<&'static str> {
+    match arch {
+        "x86_64" => Some("vuio-linux-x86_64.tar.gz"),
+        "aarch64" => Some("vuio-linux-arm64.tar.gz"),
+        "arm" => Some("vuio-linux-armv7.tar.gz"),
         _ => None,
     }
 }
@@ -463,32 +462,15 @@ mod tests {
     use super::{is_newer_version, linux_asset_name, staging_path};
     use std::path::Path;
 
-    /// A musl binary used to update itself to the glibc one, which does not
-    /// start on Alpine. The names are the ones the release workflow publishes.
+    /// One static binary per architecture, under the names the glibc builds
+    /// had, so an install from before the switch still finds its update. The
+    /// names are the ones the release workflow publishes.
     #[test]
-    fn a_linux_build_updates_to_a_binary_for_its_own_libc() {
-        assert_eq!(
-            linux_asset_name("x86_64", false),
-            Some("vuio-linux-x86_64.tar.gz")
-        );
-        assert_eq!(
-            linux_asset_name("aarch64", false),
-            Some("vuio-linux-arm64.tar.gz")
-        );
-        assert_eq!(
-            linux_asset_name("arm", false),
-            Some("vuio-linux-armv7.tar.gz")
-        );
-        assert_eq!(
-            linux_asset_name("x86_64", true),
-            Some("vuio-linux-musl-x86_64.tar.gz")
-        );
-        assert_eq!(
-            linux_asset_name("aarch64", true),
-            Some("vuio-linux-musl-arm64.tar.gz")
-        );
-        assert_eq!(linux_asset_name("arm", true), None, "no musl armv7 build");
-        assert_eq!(linux_asset_name("riscv64", false), None);
+    fn a_linux_build_updates_to_the_static_binary_for_its_architecture() {
+        assert_eq!(linux_asset_name("x86_64"), Some("vuio-linux-x86_64.tar.gz"));
+        assert_eq!(linux_asset_name("aarch64"), Some("vuio-linux-arm64.tar.gz"));
+        assert_eq!(linux_asset_name("arm"), Some("vuio-linux-armv7.tar.gz"));
+        assert_eq!(linux_asset_name("riscv64"), None);
     }
 
     /// Nothing about the download used to be checked beyond its HTTP status.

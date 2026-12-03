@@ -70,10 +70,14 @@ fn main() {
             cmake_cmd.arg(format!("-DCMAKE_SYSTEM_NAME={system_name}"));
             cmake_cmd.arg(format!("-DCMAKE_C_COMPILER={}", c_compiler.display()));
             cmake_cmd.arg(format!("-DCMAKE_ASM_COMPILER={}", c_compiler.display()));
-            if let Ok(ar) = env::var("CMAKE_AR").or_else(|_| env::var("AR")) {
+            // Left to itself cmake takes the host's ranlib, which may not read
+            // the target's objects: macOS's rewrote both archives empty for an
+            // armv7 Linux build made with cargo-zigbuild, which names its own
+            // tools in the per-target variables cc-rs reads too.
+            if let Some(ar) = target_tool("AR", &target) {
                 cmake_cmd.arg(format!("-DCMAKE_AR={ar}"));
             }
-            if let Ok(ranlib) = env::var("CMAKE_RANLIB").or_else(|_| env::var("RANLIB")) {
+            if let Some(ranlib) = target_tool("RANLIB", &target) {
                 cmake_cmd.arg(format!("-DCMAKE_RANLIB={ranlib}"));
             }
         }
@@ -197,6 +201,24 @@ fn main() {
     if target_os != "windows" && target_env != "musl" {
         println!("cargo:rustc-link-lib=m");
     }
+}
+
+/// An archiver tool for the target from the environment: `CMAKE_<TOOL>` first,
+/// then the names cc-rs looks up (`<TOOL>_<target>`, with dashes or
+/// underscores, `TARGET_<TOOL>`, `<TOOL>`).
+fn target_tool(tool: &str, target: &str) -> Option<String> {
+    [
+        format!("CMAKE_{tool}"),
+        format!("{tool}_{target}"),
+        format!("{tool}_{}", target.replace('-', "_")),
+        format!("TARGET_{tool}"),
+        tool.to_owned(),
+    ]
+    .iter()
+    .find_map(|name| {
+        println!("cargo:rerun-if-env-changed={name}");
+        env::var(name).ok().filter(|value| !value.is_empty())
+    })
 }
 
 fn cmake_processor() -> &'static str {

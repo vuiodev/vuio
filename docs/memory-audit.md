@@ -136,5 +136,6 @@ Every figure here is a peak measured on macOS. How much of a peak stays
 resident afterwards depends on the allocator, and the deployments use others:
 glibc keeps freed memory in per-thread arenas for reuse, and
 `release_free_memory` (macOS and glibc only) hands it back after a large scan,
-not after streaming. The Docker image is built on Alpine; musl has no such
-call, so there `release_free_memory` does nothing.
+not after streaming. The Linux release binaries, the packages and the Docker
+image are all static musl builds; musl has no such call, so there
+`release_free_memory` does nothing. Only a glibc build from source uses it.

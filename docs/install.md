@@ -12,7 +12,7 @@ This guide covers all official installation methods for VuIO Media Server across
    - [Alpine Linux APK Repository](#alpine-linux-apk-repository)
    - [Direct DEB, RPM & APK Downloads](#direct-deb-rpm--apk-downloads)
    - [Arch Linux](#arch-linux)
-   - [Generic & Legacy Linux (Musl Static Binaries)](#generic--legacy-linux-musl-static-binaries)
+   - [Any Linux (Static Binaries)](#any-linux-static-binaries)
 2. [Homebrew (macOS & Linux)](#homebrew-macos--linux)
 3. [Docker Container](#docker-container)
 4. [Kubernetes (Helm 3)](#kubernetes-helm-3)
@@ -152,18 +152,16 @@ sudo pacman -U vuio-*.pkg.tar.zst
 
 ---
 
-### Generic & Legacy Linux (Musl Static Binaries)
+### Any Linux (Static Binaries)
 
-For Linux distributions without `glibc` 2.31+ (such as Alpine Linux, CentOS 7, RHEL 7, or lightweight embedded Linux), use our statically linked `musl` binaries:
+The Linux release binaries are statically linked: they load nothing from the system, so they run on any distribution whatever its `glibc` version, or without one (Alpine, CentOS 7, embedded Linux). The packages above carry the same binary.
 
 ```bash
-# Download musl release tarball (x86_64; on 64-bit ARM use vuio-linux-musl-arm64.tar.gz)
-curl -sSL -o vuio.tar.gz https://github.com/vuiodev/vuio/releases/latest/download/vuio-linux-musl-x86_64.tar.gz
+# x86_64; on 64-bit ARM use vuio-linux-arm64.tar.gz, on 32-bit ARM (armv7) vuio-linux-armv7.tar.gz
+curl -sSL -o vuio.tar.gz https://github.com/vuiodev/vuio/releases/latest/download/vuio-linux-x86_64.tar.gz
 tar -xvf vuio.tar.gz
 sudo mv vuio /usr/local/bin/
 ```
-
-`vuio --update` on a musl binary fetches the musl build again, never the glibc one.
 
 ---
 
@@ -248,7 +246,7 @@ Deploy VuIO to a Kubernetes cluster using the official Helm chart from GHCR. For
 
 ```bash
 # Install directly from GitHub Container Registry
-helm install vuio oci://ghcr.io/vuiodev/charts/vuio --version 0.0.52
+helm install vuio oci://ghcr.io/vuiodev/charts/vuio --version 0.0.53
 ```
 
 Or install from local source:
