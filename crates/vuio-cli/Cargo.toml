@@ -1,6 +1,6 @@
 [package]
 name = "vuio-cli"
-version = "0.0.52"
+version = "0.0.53"
 edition = "2021"
 rust-version = "1.98"
 authors = ["vyrti"]
@@ -44,7 +44,7 @@ sha2 = "0.11"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "signal", "io-std", "io-util"] }
 tracing = "0.1"
 uuid = { version = "1.29", features = ["v4"] }
-vuio-core = { path = "../vuio-core", version = "0.0.52" }
+vuio-core = { path = "../vuio-core", version = "0.0.53" }
 
 # Dropping from root to PUID:PGID in the container image (src/container.rs).
 [target.'cfg(target_os = "linux")'.dependencies]
