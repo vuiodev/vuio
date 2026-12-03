@@ -357,12 +357,6 @@ jobs:
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             mode: native-test
-          - runner: ubuntu-latest
-            target: aarch64-unknown-linux-gnu
-            mode: cross-linux
-          - runner: ubuntu-latest
-            target: armv7-unknown-linux-gnueabihf
-            mode: cross-linux
           - runner: windows-latest
             target: aarch64-pc-windows-msvc
             mode: build-only
@@ -401,39 +395,6 @@ jobs:
       - name: Install sccache
         if: matrix.mode != 'freebsd-vm'
         uses: mozilla-actions/sccache-action@v0.0.9
-      - name: Install dependencies for ARM cross-compile (Linux)
-        if: runner.os == 'Linux' && (matrix.target == 'aarch64-unknown-linux-gnu' || matrix.target == 'armv7-unknown-linux-gnueabihf')
-        run: |
-          sudo apt-get update
-          if [ "${{ matrix.target }}" == "aarch64-unknown-linux-gnu" ]; then
-            sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross
-          elif [ "${{ matrix.target }}" == "armv7-unknown-linux-gnueabihf" ]; then
-            sudo apt-get install -y gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf libc6-dev-armhf-cross
-          fi
-      - name: Configure cross-linker (Linux ARM)
-        if: runner.os == 'Linux' && (matrix.target == 'aarch64-unknown-linux-gnu' || matrix.target == 'armv7-unknown-linux-gnueabihf')
-        run: |
-          mkdir -p ~/.cargo "$HOME/bin"
-          if [ "${{ matrix.target }}" == "aarch64-unknown-linux-gnu" ]; then
-            echo '[target.aarch64-unknown-linux-gnu]' >> ~/.cargo/config.toml
-            echo 'linker = "aarch64-linux-gnu-gcc"' >> ~/.cargo/config.toml
-          elif [ "${{ matrix.target }}" == "armv7-unknown-linux-gnueabihf" ]; then
-            # Ubuntu's armhf cross GCC rejects -mno-omit-leaf-frame-pointer from cc-rs/ring.
-            cat > "$HOME/bin/arm-linux-gnueabihf-gcc-wrap" <<'EOF'
-          #!/usr/bin/env bash
-          args=()
-          for arg in "$@"; do
-            if [[ "$arg" != "-mno-omit-leaf-frame-pointer" ]]; then
-              args+=("$arg")
-            fi
-          done
-          exec arm-linux-gnueabihf-gcc "${args[@]}"
-          EOF
-            chmod +x "$HOME/bin/arm-linux-gnueabihf-gcc-wrap"
-            echo '[target.armv7-unknown-linux-gnueabihf]' >> ~/.cargo/config.toml
-            echo "linker = \"$HOME/bin/arm-linux-gnueabihf-gcc-wrap\"" >> ~/.cargo/config.toml
-            echo "CC_armv7_unknown_linux_gnueabihf=$HOME/bin/arm-linux-gnueabihf-gcc-wrap" >> "$GITHUB_ENV"
-          fi
       # No sccache on Windows. Since Cargo 1.100's build-dir layout, rustc
       # gets one `-L dependency=` per dependency, which puts vuio-core's
       # command line past the 32,767-char CreateProcess limit. Cargo falls
@@ -542,10 +503,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            os-arch: linux-x86_64
-            asset_ext: .tar.gz
           - runner: windows-latest
             target: x86_64-pc-windows-msvc
             os-arch: windows-x86_64
@@ -553,14 +510,6 @@ jobs:
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             os-arch: macos-x86_64
-            asset_ext: .tar.gz
-          - runner: ubuntu-latest
-            target: aarch64-unknown-linux-gnu
-            os-arch: linux-arm64
-            asset_ext: .tar.gz
-          - runner: ubuntu-latest
-            target: armv7-unknown-linux-gnueabihf
-            os-arch: linux-armv7
             asset_ext: .tar.gz
           - runner: windows-latest
             target: aarch64-pc-windows-msvc
@@ -601,39 +550,6 @@ jobs:
       - name: Install NSIS (Windows)
         if: false # runner.os == 'Windows' - Disabled by user request
         run: choco install nsis
-      - name: Install dependencies for ARM cross-compile (Linux)
-        if: runner.os == 'Linux' && (matrix.target == 'aarch64-unknown-linux-gnu' || matrix.target == 'armv7-unknown-linux-gnueabihf')
-        run: |
-          sudo apt-get update
-          if [ "${{ matrix.target }}" == "aarch64-unknown-linux-gnu" ]; then
-            sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross
-          elif [ "${{ matrix.target }}" == "armv7-unknown-linux-gnueabihf" ]; then
-            sudo apt-get install -y gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf libc6-dev-armhf-cross
-          fi
-      - name: Configure cross-linker (Linux ARM)
-        if: runner.os == 'Linux' && (matrix.target == 'aarch64-unknown-linux-gnu' || matrix.target == 'armv7-unknown-linux-gnueabihf')
-        run: |
-          mkdir -p ~/.cargo "$HOME/bin"
-          if [ "${{ matrix.target }}" == "aarch64-unknown-linux-gnu" ]; then
-            echo '[target.aarch64-unknown-linux-gnu]' >> ~/.cargo/config.toml
-            echo 'linker = "aarch64-linux-gnu-gcc"' >> ~/.cargo/config.toml
-          elif [ "${{ matrix.target }}" == "armv7-unknown-linux-gnueabihf" ]; then
-            # Ubuntu's armhf cross GCC rejects -mno-omit-leaf-frame-pointer from cc-rs/ring.
-            cat > "$HOME/bin/arm-linux-gnueabihf-gcc-wrap" <<'EOF'
-          #!/usr/bin/env bash
-          args=()
-          for arg in "$@"; do
-            if [[ "$arg" != "-mno-omit-leaf-frame-pointer" ]]; then
-              args+=("$arg")
-            fi
-          done
-          exec arm-linux-gnueabihf-gcc "${args[@]}"
-          EOF
-            chmod +x "$HOME/bin/arm-linux-gnueabihf-gcc-wrap"
-            echo '[target.armv7-unknown-linux-gnueabihf]' >> ~/.cargo/config.toml
-            echo "linker = \"$HOME/bin/arm-linux-gnueabihf-gcc-wrap\"" >> ~/.cargo/config.toml
-            echo "CC_armv7_unknown_linux_gnueabihf=$HOME/bin/arm-linux-gnueabihf-gcc-wrap" >> "$GITHUB_ENV"
-          fi
       - name: Build binary
         if: matrix.target != 'x86_64-unknown-freebsd'
         env:
@@ -693,14 +609,15 @@ jobs:
           path: ${{ env.BINARY_NAME }}-*
 
   # ===================================================================
-  # Static musl binaries for x86_64 and arm64. They are release assets of
-  # their own (Alpine, the APK packages, systems with an old glibc) and the
-  # binaries the Docker image ships, so the image never compiles anything.
-  # They build on every pull request too: a break in the musl toolchain shows
-  # up there, not on a release tag.
+  # The Linux release binaries: static (musl), so one per architecture runs on
+  # every distribution whatever its glibc, and on Alpine. They are the Linux
+  # release assets, the binaries in the DEB, RPM, Arch and APK packages, and
+  # the ones the Docker image ships, so the image never compiles anything.
+  # They build on every pull request too: a break in the toolchain shows up
+  # there, not on a release tag.
   # ===================================================================
-  build_musl:
-    name: Build static musl binary for ${{ matrix.target }}
+  build_linux:
+    name: Build static Linux binary for ${{ matrix.target }}
     if: |
       github.event_name == 'push' ||
       github.event_name == 'pull_request' ||
@@ -713,12 +630,19 @@ jobs:
         include:
           - runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            os-arch: linux-musl-x86_64
+            os-arch: linux-x86_64
           # Native, because Ubuntu packages no aarch64 musl cross compiler:
           # its musl-tools builds for the CPU it runs on.
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-            os-arch: linux-musl-arm64
+            os-arch: linux-arm64
+          # Cross, with zig as the C compiler and linker: there is neither an
+          # armv7 musl cross compiler in Ubuntu nor a 32-bit arm runner. zig
+          # carries musl's headers for every architecture.
+          - runner: ubuntu-latest
+            target: armv7-unknown-linux-musleabihf
+            os-arch: linux-armv7
+            zigbuild: true
     env:
       SCCACHE_DIR: ${{ github.workspace }}/.sccache
       SCCACHE_CACHE_SIZE: 4G
@@ -742,22 +666,43 @@ jobs:
       - name: Install sccache
         uses: mozilla-actions/sccache-action@v0.0.9
       - name: Install the musl C toolchain
+        if: ${{ !matrix.zigbuild }}
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools cmake
+      # The versions the armv7 build was first checked with.
+      - name: Install zig
+        if: ${{ matrix.zigbuild }}
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Install cargo-zigbuild
+        if: ${{ matrix.zigbuild }}
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.24.1
       - name: Build binary
         env:
           RUSTC_WRAPPER: sccache
           # The C in ring, SQLite and libxaac is compiled against musl too;
-          # libxaac's cmake build is handed the same compiler.
+          # libxaac's cmake build is handed the same compiler. cargo-zigbuild
+          # sets the armv7 one itself.
           CC_x86_64_unknown_linux_musl: musl-gcc
           CC_aarch64_unknown_linux_musl: musl-gcc
-        run: cargo build --release --locked --target ${{ matrix.target }} --package vuio-cli --bin ${{ env.BINARY_NAME }}
+        run: cargo ${{ matrix.zigbuild && 'zigbuild' || 'build' }} --release --locked --target ${{ matrix.target }} --package vuio-cli --bin ${{ env.BINARY_NAME }}
+      # Runs the armv7 binary below through binfmt_misc; nothing else needs it.
+      - name: Set up QEMU
+        if: ${{ matrix.zigbuild }}
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm
       - name: Check the binary is static and runs
         run: |
           BIN="target/${{ matrix.target }}/release/${{ env.BINARY_NAME }}"
           file "$BIN"
-          # Alpine has no glibc to load: anything dynamically linked fails there.
+          # Nothing to load at run time: a dynamically linked binary would
+          # need a C library, and on Alpine or an older distribution the
+          # wrong one, or none, is there.
           file "$BIN" | grep -q -E 'static-pie linked|statically linked'
           "$BIN" --version
       - name: Package artifact
@@ -837,7 +782,7 @@ jobs:
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.task_to_run == 'release')
     runs-on: ubuntu-latest
-    needs: [build_release_artifacts, build_musl]
+    needs: [build_release_artifacts, build_linux]
     permissions:
       contents: write
 
@@ -877,7 +822,7 @@ jobs:
             release-artifacts/SHA256SUMS
           
   # ===================================================================
-  # Job 4: Docker image, from the musl binaries of build_musl
+  # Job 4: Docker image, from the static binaries of build_linux
   # ===================================================================
   # Nothing is compiled here: the image is Alpine plus the binary already built
   # and checked above (Dockerfile, VUIO_BINARY=prebuilt). Every run builds both
@@ -885,7 +830,7 @@ jobs:
   # docker task, pushes them.
   docker_image:
     name: Docker image
-    needs: build_musl
+    needs: build_linux
     if: |
       github.event_name == 'push' ||
       github.event_name == 'pull_request' ||
@@ -905,18 +850,18 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Download the musl binaries
+      - name: Download the Linux binaries
         uses: actions/download-artifact@v4
         with:
-          pattern: release-artifact-linux-musl-*
-          path: musl
+          pattern: release-artifact-linux-*
+          path: linux
           merge-multiple: true
 
       - name: Lay them out for the Dockerfile
         run: |
           mkdir -p docker-bin
-          tar -xzf musl/${{ env.BINARY_NAME }}-linux-musl-x86_64.tar.gz -O ${{ env.BINARY_NAME }} > docker-bin/vuio-amd64
-          tar -xzf musl/${{ env.BINARY_NAME }}-linux-musl-arm64.tar.gz -O ${{ env.BINARY_NAME }} > docker-bin/vuio-arm64
+          tar -xzf linux/${{ env.BINARY_NAME }}-linux-x86_64.tar.gz -O ${{ env.BINARY_NAME }} > docker-bin/vuio-amd64
+          tar -xzf linux/${{ env.BINARY_NAME }}-linux-arm64.tar.gz -O ${{ env.BINARY_NAME }} > docker-bin/vuio-arm64
           chmod +x docker-bin/*
           ls -l docker-bin
 

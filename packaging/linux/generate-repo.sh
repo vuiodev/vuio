@@ -303,9 +303,6 @@ $csize
 %ISIZE%
 $psize
 
-%DEPENDS%
-glibc
-
 %PROVIDES%
 vuio
 

@@ -5,7 +5,7 @@ A lightweight, high-performance, cross-platform media server written in Rust. St
 - **Low resource usage**: Uses only ~25 MB of RAM for a 5,000-object media library. For all functions listed below.
 And Less then 100Mb for 100000 objects.
 - **Modern asynchronous core**: Built with Rust, Tokio, Axum, and SQLite for maximum concurrency and stability.
-- **Cross-platform**: Native binaries for Linux, macOS,  Windows (x64 and arm), Freebsd (x64), Docker, and Kubernetes. Repo with setup packages for all linux flows, DEB, RPM, APK, Pacman, musl and tar.gz.
+- **Cross-platform**: Native binaries for Linux, macOS,  Windows (x64 and arm), Freebsd (x64), Docker, and Kubernetes. Repo with setup packages for all linux flows, DEB, RPM, APK, Pacman, and static tar.gz binaries that run on any distribution.
 - **Single binary, no dependencies**, All is included in the binary, no need to install anything else,  just download and run.
 
 ---
@@ -87,7 +87,7 @@ Explore the detailed documentation guides for full installation, configuration, 
 
 | Guide | Description |
 |---|---|
-| 📖 **[Installation Guide](docs/install.md)** | Complete installation instructions for Linux (APT, DNF, APK, Pacman, musl), macOS, Windows, Docker, Kubernetes, FreeBSD, and Systemd. |
+| 📖 **[Installation Guide](docs/install.md)** | Complete installation instructions for Linux (APT, DNF, APK, Pacman, static binaries), macOS, Windows, Docker, Kubernetes, FreeBSD, and Systemd. |
 | 🖥️ **[Web Interface & Dashboard](docs/web-ui.md)** | Modern Svelte web UI (`:8090`), built-in dashboard (`:8080`), media players, casting controls, and in-browser settings admin. |
 | ⚙️ **[Configuration Guide](docs/configuration.md)** | Full TOML configuration reference (`config.toml`), live hot-reload vs restart behavior, and metadata provider API keys. |
 | 🐳 **[Docker Deployment](docs/docker.md)** | Docker Compose setups, single/multi/NFS volume mounting, network modes, and full environment variables table. |

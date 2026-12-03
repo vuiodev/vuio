@@ -5,10 +5,11 @@
 ### Releases
 
 The release workflow publishes the image itself; nothing needs building
-locally. A `v*` tag builds static musl binaries for x86_64 and arm64
-(`build_musl` in `.github/workflows/ci.yml`, also published as
-`vuio-linux-musl-x86_64.tar.gz` and `vuio-linux-musl-arm64.tar.gz`), and
-`docker_image` copies them into the image (`FROM scratch`) instead of
+locally. A `v*` tag builds the static (musl) Linux binaries for x86_64, arm64
+and armv7 (`build_linux` in `.github/workflows/ci.yml`, published as
+`vuio-linux-x86_64.tar.gz`, `vuio-linux-arm64.tar.gz` and
+`vuio-linux-armv7.tar.gz`), and `docker_image` copies the first two into the
+image (`FROM scratch`) instead of
 compiling, starts each platform with host networking, checks that it drops root,
 serves HTTP and answers an SSDP search, and pushes `ghcr.io/vuiodev/vuio` with
 the version in both spellings and as `latest` (for `v1.2.3`: `1.2.3`, `v1.2.3`,
@@ -27,8 +28,8 @@ skip the Rust stages entirely, so the build takes seconds:
 ```bash
 TAG=v1.2.3
 mkdir -p docker-bin
-curl -sSL "https://github.com/vuiodev/vuio/releases/download/$TAG/vuio-linux-musl-x86_64.tar.gz" | tar -xzO vuio > docker-bin/vuio-amd64
-curl -sSL "https://github.com/vuiodev/vuio/releases/download/$TAG/vuio-linux-musl-arm64.tar.gz" | tar -xzO vuio > docker-bin/vuio-arm64
+curl -sSL "https://github.com/vuiodev/vuio/releases/download/$TAG/vuio-linux-x86_64.tar.gz" | tar -xzO vuio > docker-bin/vuio-amd64
+curl -sSL "https://github.com/vuiodev/vuio/releases/download/$TAG/vuio-linux-arm64.tar.gz" | tar -xzO vuio > docker-bin/vuio-arm64
 chmod +x docker-bin/*
 
 docker buildx build --platform linux/amd64,linux/arm64 --build-arg VUIO_BINARY=prebuilt -t vuio:local .
@@ -36,8 +37,8 @@ docker buildx build --platform linux/amd64,linux/arm64 --build-arg VUIO_BINARY=p
 container build --arch amd64 --arch arm64 --build-arg VUIO_BINARY=prebuilt -t vuio:local .
 ```
 
-The binaries must be the static musl builds: the image is `FROM scratch`, with
-no libc at all for anything else to load.
+The binaries must be static, as the Linux release binaries are: the image is
+`FROM scratch`, with no libc at all for anything else to load.
 
 ### Building the image from source
 

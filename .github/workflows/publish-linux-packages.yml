@@ -75,27 +75,16 @@ jobs:
           echo "Downloaded release archives:"
           ls -la downloaded_assets/
 
-          # Prepare target directories for packaging scripts
-          mkdir -p target/x86_64-unknown-linux-gnu/release
-          mkdir -p target/aarch64-unknown-linux-gnu/release
+          # One static binary per architecture, for every package format.
           mkdir -p target/x86_64-unknown-linux-musl/release
           mkdir -p target/aarch64-unknown-linux-musl/release
 
           if [ -f downloaded_assets/vuio-linux-x86_64.tar.gz ]; then
-            tar -xzf downloaded_assets/vuio-linux-x86_64.tar.gz -C target/x86_64-unknown-linux-gnu/release
+            tar -xzf downloaded_assets/vuio-linux-x86_64.tar.gz -C target/x86_64-unknown-linux-musl/release
           fi
 
           if [ -f downloaded_assets/vuio-linux-arm64.tar.gz ]; then
-            tar -xzf downloaded_assets/vuio-linux-arm64.tar.gz -C target/aarch64-unknown-linux-gnu/release
-          fi
-
-          # Alpine has no glibc, so its packages carry the static musl builds.
-          if [ -f downloaded_assets/vuio-linux-musl-x86_64.tar.gz ]; then
-            tar -xzf downloaded_assets/vuio-linux-musl-x86_64.tar.gz -C target/x86_64-unknown-linux-musl/release
-          fi
-
-          if [ -f downloaded_assets/vuio-linux-musl-arm64.tar.gz ]; then
-            tar -xzf downloaded_assets/vuio-linux-musl-arm64.tar.gz -C target/aarch64-unknown-linux-musl/release
+            tar -xzf downloaded_assets/vuio-linux-arm64.tar.gz -C target/aarch64-unknown-linux-musl/release
           fi
 
       - name: Determine Version
@@ -121,28 +110,20 @@ jobs:
           mkdir -p builds
           cd packaging/linux
 
-          # x86_64 DEB, RPM, Arch
-          if [ -f "../../target/x86_64-unknown-linux-gnu/release/vuio" ]; then
-            ./build-deb.sh "../../target/x86_64-unknown-linux-gnu/release/vuio" "../../builds" "$VERSION" "amd64"
-            ./build-rpm.sh "../../target/x86_64-unknown-linux-gnu/release/vuio" "../../builds" "$VERSION" "1" "x86_64"
-            ./build-arch.sh "../../target/x86_64-unknown-linux-gnu/release/vuio" "../../builds" "$VERSION" "x86_64"
-          fi
-
-          # ARM64 DEB, RPM, Arch
-          if [ -f "../../target/aarch64-unknown-linux-gnu/release/vuio" ]; then
-            ./build-deb.sh "../../target/aarch64-unknown-linux-gnu/release/vuio" "../../builds" "$VERSION" "arm64"
-            ./build-rpm.sh "../../target/aarch64-unknown-linux-gnu/release/vuio" "../../builds" "$VERSION" "1" "aarch64"
-            ./build-arch.sh "../../target/aarch64-unknown-linux-gnu/release/vuio" "../../builds" "$VERSION" "aarch64"
-          fi
-
-          # APK, from the musl builds. A release made before they were published
-          # gets none rather than a glibc binary that would not start on Alpine.
+          # DEB, RPM, Arch and APK, all from the same static binary.
           for arch in x86_64 aarch64; do
-            musl_bin="../../target/${arch}-unknown-linux-musl/release/vuio"
-            if [ -f "$musl_bin" ]; then
-              ./build-apk.sh "$musl_bin" "../../builds" "$VERSION" "$arch"
+            bin="../../target/${arch}-unknown-linux-musl/release/vuio"
+            [ -f "$bin" ] || continue
+            deb_arch=$([ "$arch" = x86_64 ] && echo amd64 || echo arm64)
+            ./build-deb.sh "$bin" "../../builds" "$VERSION" "$deb_arch"
+            ./build-rpm.sh "$bin" "../../builds" "$VERSION" "1" "$arch"
+            ./build-arch.sh "$bin" "../../builds" "$VERSION" "$arch"
+            # Releases before the switch published a glibc binary under this
+            # name, which would not start on Alpine: those get no APK.
+            if file "$bin" | grep -q -E 'static-pie linked|statically linked'; then
+              ./build-apk.sh "$bin" "../../builds" "$VERSION" "$arch"
             else
-              echo "::warning::no musl build for $arch in this release; skipping its APK"
+              echo "::warning::the $arch binary in this release is not static; skipping its APK"
             fi
           done
 

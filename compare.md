@@ -83,7 +83,7 @@ A comprehensive technical and functional comparison between **VuIO** and popular
 | **Helm Chart** | ✅ Official Helm chart (`oci://ghcr.io/...`) | ⚠️ Community charts | ⚠️ Community charts | ⚠️ Community charts | ❌ None | ❌ None |
 | **Log Streaming Endpoint** | ✅ Native `/logs` for Grafana Loki/Alloy | ❌ File/Systemd logs only | ❌ File/Plex logs only | ❌ File logs only | ❌ Systemd only | ❌ File logs only |
 | **Docker Footprint** | ✅ Minimal scratch/distroless container (~25 MB) | ⚠️ ~500 MB – 1 GB | ⚠️ ~800 MB+ | ⚠️ ~600 MB+ | ⚠️ ~50 MB | ⚠️ ~600 MB+ |
-| **Linux Distro Packages** | ✅ DEB, RPM, APK (Alpine), Arch (Pacman), Musl, Tarballs | ⚠️ DEB, RPM, Flatpak | ⚠️ DEB, RPM, Snap | ⚠️ DEB, RPM, Flatpak | ✅ Distro repos | ⚠️ Tarball / Flatpak |
+| **Linux Distro Packages** | ✅ DEB, RPM, APK (Alpine), Arch (Pacman), static Tarballs | ⚠️ DEB, RPM, Flatpak | ⚠️ DEB, RPM, Snap | ⚠️ DEB, RPM, Flatpak | ✅ Distro repos | ⚠️ Tarball / Flatpak |
 
 ---
 

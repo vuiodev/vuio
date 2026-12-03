@@ -128,9 +128,9 @@ function build_macos_packages() {
 function build_linux_packages() {
     echo -e "${YELLOW}--- Building Linux Packages ---${NC}"
     
-    local x64_binary="$BINARY_DIR/x86_64-unknown-linux-gnu/release/vuio"
-    local arm64_binary="$BINARY_DIR/aarch64-unknown-linux-gnu/release/vuio"
-    local musl_binary="$BINARY_DIR/x86_64-unknown-linux-musl/release/vuio"
+    # The static builds: one binary per architecture for every distribution.
+    local x64_binary="$BINARY_DIR/x86_64-unknown-linux-musl/release/vuio"
+    local arm64_binary="$BINARY_DIR/aarch64-unknown-linux-musl/release/vuio"
     
     cd linux
     
@@ -145,11 +145,6 @@ function build_linux_packages() {
         ./build-deb.sh "$arm64_binary" "$OUTPUT_DIR" "$VERSION" "arm64"
     fi
     
-    if [[ -f "$musl_binary" ]]; then
-        echo "Building DEB package (musl)..."
-        ./build-deb.sh "$musl_binary" "$OUTPUT_DIR" "$VERSION-musl" "amd64"
-    fi
-    
     # Build RPM packages
     if [[ -f "$x64_binary" ]]; then
         echo "Building RPM package (x86_64)..."
@@ -159,11 +154,6 @@ function build_linux_packages() {
     if [[ -f "$arm64_binary" ]]; then
         echo "Building RPM package (ARM64)..."
         ./build-rpm.sh "$arm64_binary" "$OUTPUT_DIR" "$VERSION" "1" "aarch64"
-    fi
-    
-    if [[ -f "$musl_binary" ]]; then
-        echo "Building RPM package (musl)..."
-        ./build-rpm.sh "$musl_binary" "$OUTPUT_DIR" "$VERSION" "1" "x86_64"
     fi
     
     # Build Arch packages
@@ -179,9 +169,9 @@ function build_linux_packages() {
     
     cd ..
     
-    if [[ ! -f "$x64_binary" && ! -f "$arm64_binary" && ! -f "$musl_binary" ]]; then
+    if [[ ! -f "$x64_binary" && ! -f "$arm64_binary" ]]; then
         echo -e "${RED}✗ No Linux binaries found${NC}"
-        echo "Expected: $x64_binary, $arm64_binary, or $musl_binary"
+        echo "Expected: $x64_binary or $arm64_binary"
     fi
 }
 
