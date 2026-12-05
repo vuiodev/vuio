@@ -128,10 +128,8 @@ impl Fetcher {
         // provider is already installed. `Runtime::start` installs one, but this
         // type is also constructed by tests and by hosts embedding the crate
         // without going through `Runtime`. Installation is process-global and
-        // returns an error when someone got there first, which is fine. Ring
-        // is deprecated in rustls 0.23.48; see `Runtime::start`.
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // returns an error when someone got there first, which is fine.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)

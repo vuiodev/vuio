@@ -56,7 +56,7 @@ VuIO is designed as a modular, high-concurrency media server built entirely in R
 - Thread-safe SOAP Browse response cache storing pre-rendered XML signatures for instant directory listings on DLNA renderers.
 
 ### 5. Multi-Protocol Casting (`crates/vuio-cast`)
-- Async Google Cast (Chromecast) protocol client with `ring` TLS.
+- Async Google Cast (Chromecast) protocol client with `aws-lc-rs` TLS (post-quantum key exchange).
 - DLNA / UPnP AVTransport and RenderingControl client.
 - Compatible AirPlay video streaming.
 

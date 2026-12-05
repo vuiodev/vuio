@@ -179,7 +179,7 @@ hyper = { version = "1.13", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 bytes = "1.12"
 base64 = { version = "0.23", optional = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 quick-xml = "0.42"
 percent-encoding = "2.3"
 # Media text arrives in whichever normalization form the tagger or filesystem
@@ -215,7 +215,7 @@ xaac-rs = { version = "0.2", path = "../vendor/xaac-rs", optional = true }
 rusqlite = { version = "0.43.0", features = ["bundled", "collation", "functions"] }
 # Only the `mediainfo` feature uses this, and only to talk to public metadata APIs
 # over TLS. `rustls-no-provider` rather than a provider-selecting feature because
-# `Runtime::start` already installs the ring provider process-wide, and a second
+# `Runtime::start` already installs the aws-lc-rs provider process-wide, and a second
 # installation from a dependency's default would be the one that loses.
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"], optional = true }
 

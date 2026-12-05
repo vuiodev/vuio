@@ -23,14 +23,10 @@ use tokio_rustls::client::TlsStream;
 
 use crate::error::{Error, Result};
 
-/// The rustls provider this crate uses: ring.
-///
-/// rustls 0.23.48 deprecates its ring provider only because ring has no
-/// post-quantum key exchange. VuIO stays on ring until it chooses to move to
-/// aws-lc-rs; nothing it talks to needs post-quantum TLS yet.
-#[allow(deprecated)]
+/// The rustls provider this crate uses: aws-lc-rs, rustls's default, whose
+/// key exchange offers the post-quantum hybrid X25519MLKEM768 first.
 pub(crate) fn crypto_provider() -> CryptoProvider {
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
 }
 
 /// Establish a TLS connection to a Cast device.
@@ -135,5 +131,27 @@ impl rustls::client::danger::ServerCertVerifier for NoCertVerification {
         crypto_provider()
             .signature_verification_algorithms
             .supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_exchange_offers_post_quantum_first() {
+        let provider = crypto_provider();
+        let groups: Vec<_> = provider
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect();
+        assert_eq!(
+            groups.first(),
+            Some(&rustls::NamedGroup::X25519MLKEM768),
+            "{groups:?}"
+        );
+        // Classical groups stay offered for peers without ML-KEM.
+        assert!(groups.contains(&rustls::NamedGroup::X25519), "{groups:?}");
     }
 }

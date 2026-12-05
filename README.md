@@ -146,7 +146,7 @@ Contributions are welcome! Please ensure cross-platform compatibility is maintai
 
 ## Credits & Third-Party Code
 
-* **[oxicast](https://github.com/denniskribl/oxicast)**: Async Google Cast (Chromecast) client for Rust by Dennis Kribl (MIT / Apache-2.0). Maintained locally in `crates/vuio-cast` with `ring` TLS.
+* **[oxicast](https://github.com/denniskribl/oxicast)**: Async Google Cast (Chromecast) client for Rust by Dennis Kribl (MIT / Apache-2.0). Maintained locally in `crates/vuio-cast` with `aws-lc-rs` TLS (post-quantum key exchange).
 
 ---
 
