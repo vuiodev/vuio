@@ -102,6 +102,7 @@ internal_modules!(
 );
 
 mod text;
+mod xml_text;
 
 #[cfg(test)]
 mod unicode_corpus;

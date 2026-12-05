@@ -132,6 +132,63 @@ fn test_parse_browse_params_performance_comparison() {
     assert_eq!(params.requested_count, 50);
 }
 
+/// Issue #74: a Panasonic TV echoes a folder's id back escaped, as XML says it
+/// must. quick-xml splits `Andy&apos;s` into three events, and the parser kept
+/// only the last, so it looked up `s Adventures` and found an empty folder.
+#[test]
+fn browse_params_resolve_references_in_object_id() {
+    let xml_body = r#"<?xml version="1.0" encoding="utf-8"?>
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+ <s:Body>
+  <u:Browse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1">
+   <ObjectID>video/potty viewing/Andy&apos;s Adventures</ObjectID>
+   <BrowseFlag>BrowseDirectChildren</BrowseFlag>
+   <Filter>dc:title,dc:date,res</Filter>
+   <StartingIndex>0</StartingIndex>
+   <RequestedCount>20</RequestedCount>
+   <SortCriteria>+upnp:class,+dc:date</SortCriteria>
+  </u:Browse>
+ </s:Body>
+</s:Envelope>"#;
+    let params = parse_browse_params(xml_body);
+    assert_eq!(params.object_id, "video/potty viewing/Andy's Adventures");
+    assert_eq!(params.requested_count, 20);
+
+    for (escaped, expected) in [
+        ("Tom &amp; Jerry", "Tom & Jerry"),
+        ("&lt;b&gt; &quot;q&quot;", "<b> \"q\""),
+        ("Andy&#39;s &#x26; co", "Andy's & co"),
+        ("<![CDATA[Andy's & co]]>", "Andy's & co"),
+        // Only the id as a whole is trimmed, after the references resolve.
+        ("Andy&apos;s &#32;\n ", "Andy's"),
+    ] {
+        let params = parse_browse_params(&format!(
+            "<u:Browse><u:ObjectID>video/{escaped}</u:ObjectID><BrowseFlag>BrowseMetadata</BrowseFlag></u:Browse>"
+        ));
+        assert_eq!(params.object_id, format!("video/{expected}"), "{escaped}");
+        assert_eq!(params.browse_flag, BrowseFlag::Metadata);
+    }
+}
+
+#[test]
+fn browse_params_treat_empty_object_id_as_root() {
+    for body in [
+        "<ObjectID></ObjectID>",
+        "<ObjectID/>",
+        "<ObjectID>  </ObjectID>",
+    ] {
+        assert_eq!(parse_browse_params(body).object_id, "0", "{body}");
+    }
+}
+
+#[test]
+fn bookmark_object_id_resolves_references() {
+    let body =
+        "<u:X_SetBookmark><ObjectID>&#52;2</ObjectID><PosSecond>90</PosSecond></u:X_SetBookmark>";
+    assert_eq!(xml_element_text(body, "ObjectID").as_deref(), Some("42"));
+    assert_eq!(xml_element_text(body, "PosSecond").as_deref(), Some("90"));
+}
+
 /// An object id must survive the round trip through a control point.
 fn round_trip(node: MusicNode) {
     let id = node.object_id();
