@@ -67,4 +67,4 @@ path = "examples/sample.rs"
 [dependencies]
 
 [build-dependencies]
-cc = "1.12"
+cc = "1.13"

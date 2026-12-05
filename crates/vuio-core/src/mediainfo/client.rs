@@ -129,7 +129,7 @@ impl Fetcher {
         // type is also constructed by tests and by hosts embedding the crate
         // without going through `Runtime`. Installation is process-global and
         // returns an error when someone got there first, which is fine.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)

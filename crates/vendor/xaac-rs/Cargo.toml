@@ -81,6 +81,6 @@ path = "../libxaac-sys"
 version = "0.2"
 
 [dependencies.pyo3]
-version = "0.29"
+version = "0.30"
 features = ["extension-module"]
 optional = true

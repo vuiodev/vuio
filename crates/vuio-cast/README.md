@@ -14,8 +14,10 @@ substituted for, the original crate.
 
 ## Changes from upstream
 
-- `tokio-rustls` uses `ring` only (`default-features = false`), so dependents are not
-  forced to compile `aws-lc-sys` through Cargo feature unification.
+- TLS uses rustls's `aws-lc-rs` provider, whose key exchange offers the post-quantum
+  hybrid X25519MLKEM768 first. `rustls` and `tokio-rustls` are built with
+  `default-features = false` and only that provider, so dependents compile one
+  crypto backend.
 
 ## License
 

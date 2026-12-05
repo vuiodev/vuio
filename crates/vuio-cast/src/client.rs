@@ -162,7 +162,7 @@ impl CastClient {
     /// Internal constructor called by the builder.
     pub(crate) async fn from_builder(config: &builder::CastClientBuilder) -> Result<Self> {
         // Install default crypto provider if not already set
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = connection::crypto_provider().install_default();
 
         // Establish TLS connection
         let tls_stream = connection::connect(&config.host, config.port, config.verify_tls).await?;

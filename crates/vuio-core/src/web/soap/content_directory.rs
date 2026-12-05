@@ -112,27 +112,12 @@ impl ContentDirectoryHandler {
         let monitored_dirs = state.media_directories.read().await.clone();
         let unavailable_roots = state.unavailable_roots.read().await.clone();
 
-        // Parse directory index prefix (e.g. "d0/movies" -> index 0, relative path "movies")
-        let (dir_index_opt, relative_path) = parse_dir_index_prefix(path_prefix_str);
-
-        let browse_path = match dir_index_opt {
-            Some(idx) if idx < monitored_dirs.len() => {
-                let base_path = PathBuf::from(&monitored_dirs[idx].path);
-                if relative_path.is_empty() {
-                    base_path
-                } else {
-                    base_path.join(relative_path)
-                }
-            }
-            _ => {
-                let media_root = state.current_config().get_primary_media_dir();
-                if path_prefix_str.is_empty() {
-                    media_root
-                } else {
-                    media_root.join(path_prefix_str)
-                }
-            }
-        };
+        // The folder the id names, if it is on disk and its library is mounted.
+        // Configured/removable roots are hidden while unavailable; the watcher
+        // recovery loop rescans and republishes them when they return.
+        let browse_path = folder_on_disk(state, &monitored_dirs, path_prefix_str).filter(|path| {
+            path.is_dir() && !unavailable_roots.iter().any(|root| path.starts_with(root))
+        });
 
         // If there are multiple monitored directories and we are at the root, return virtual folders
         let containers = if path_prefix_str.is_empty() && monitored_dirs.len() > 1 {
@@ -164,25 +149,17 @@ impl ContentDirectoryHandler {
                 );
             }
             containers
-        } else if !browse_path.is_dir()
-            || unavailable_roots
-                .iter()
-                .any(|root| browse_path.starts_with(root))
-        {
-            // Configured/removable roots are hidden while unavailable. The watcher
-            // recovery loop will rescan and republish them when they return.
-            Vec::new()
-        } else {
+        } else if let Some(browse_path) = browse_path.as_deref() {
             // Apply canonical path normalization to match how paths are stored in the database
             let canonical_browse_path = match state
                 .filesystem_manager
-                .get_canonical_path(&browse_path)
+                .get_canonical_path(browse_path)
             {
                 Ok(canonical) => std::path::PathBuf::from(canonical),
                 Err(e) => {
                     warn!("Failed to get canonical path for browse request '{}': {}, using basic normalization", browse_path.display(), e);
                     state.web_metrics.record_error();
-                    state.filesystem_manager.normalize_path(&browse_path)
+                    state.filesystem_manager.normalize_path(browse_path)
                 }
             };
 
@@ -261,11 +238,13 @@ impl ContentDirectoryHandler {
                 response,
             )
                 .into_response();
+        } else {
+            Vec::new()
         };
 
         debug!(
             "Browse request for '{}' (filter: '{}') returned {} virtual containers",
-            browse_path.display(),
+            params.object_id,
             media_type_filter,
             containers.len()
         );

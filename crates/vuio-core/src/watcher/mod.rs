@@ -1,7 +1,7 @@
 use async_trait::async_trait;
-use notify::{Config, RecommendedWatcher, RecursiveMode};
+use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{
-    new_debouncer_opt, DebounceEventResult, DebouncedEvent, Debouncer,
+    new_debouncer_opt, Config, DebounceEventResult, DebouncedEvent, Debouncer,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -429,9 +429,11 @@ impl CrossPlatformWatcher {
         let watched_paths = self.watched_paths.clone();
         let policies = self.policies.clone();
 
+        // The default tick rate, and the debouncer's default event mask, which
+        // leaves out access (open/close) events: `convert_watcher_events`
+        // discards those anyway.
         let debouncer = new_debouncer_opt(
-            self.debounce_duration,
-            None, // Use default tick rate
+            Config::default().with_timeout(self.debounce_duration),
             move |result: DebounceEventResult| {
                 match result {
                     Ok(events) => {
@@ -547,7 +549,6 @@ impl CrossPlatformWatcher {
                 }
             },
             ActiveFileIdCache::default(),
-            Config::default(),
         )?;
 
         let mut debouncer_guard = self.debouncer.write().await;

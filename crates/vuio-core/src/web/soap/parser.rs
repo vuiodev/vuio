@@ -103,31 +103,11 @@ fn body_soap_action(body: &str) -> Result<String, &'static str> {
 }
 
 pub(super) fn xml_element_text(body: &str, expected_name: &str) -> Option<String> {
-    use quick_xml::{events::Event, Reader};
-
-    let mut reader = Reader::from_str(body);
-    let mut buffer = Vec::new();
-    let mut capture = false;
-    loop {
-        match reader.read_event_into(&mut buffer).ok()? {
-            Event::Start(element) => {
-                capture = local_xml_name(element.name().as_ref()) == expected_name;
-            }
-            Event::Text(text) if capture => {
-                return Some(text.as_ref().to_owned());
-            }
-            Event::End(_) => capture = false,
-            Event::Eof => return None,
-            _ => {}
-        }
-        buffer.clear();
-    }
+    crate::xml_text::element_text(body, expected_name)
 }
 
 fn local_xml_name(name: &str) -> &str {
-    name.rsplit_once(':')
-        .map(|(_, local)| local)
-        .unwrap_or(name)
+    crate::xml_text::local_name(name)
 }
 
 fn invalid_soap_request(message: &'static str) -> Response {
@@ -144,59 +124,70 @@ pub(super) fn parse_browse_params(body: &str) -> BrowseParams {
     use quick_xml::Reader;
 
     let mut reader = Reader::from_str(body);
-    reader.config_mut().trim_text(true);
     let mut object_id = "0".to_string();
     let mut browse_flag = BrowseFlag::DirectChildren;
     let mut starting_index = 0_u32;
     let mut requested_count = 0_u32;
-    let mut buffer = Vec::new();
     let mut current_element = String::new();
+    // An element's text arrives in pieces (`Andy`, `&apos;`, `s Adventures`), so
+    // it is collected up to the end tag and only read there. See `xml_text`.
+    let mut text = String::new();
 
     loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(ref element)) | Ok(Event::Empty(ref element)) => {
-                // Strip namespace prefixes (e.g. u:ObjectID) — Samsung often sends
-                // fully-qualified SOAP element names that must still match.
-                current_element = local_xml_name(element.name().as_ref()).to_string();
-            }
-            Ok(Event::Text(ref text)) => {
-                let text = text.as_ref();
-                match current_element.as_str() {
-                    "ObjectID" => {
-                        object_id = text.trim().to_string();
-                        if object_id.is_empty() {
-                            object_id = "0".to_string();
-                        }
-                    }
-                    "BrowseFlag" => {
-                        browse_flag = match text.trim() {
-                            "BrowseMetadata" => BrowseFlag::Metadata,
-                            _ => BrowseFlag::DirectChildren,
-                        };
-                    }
-                    "StartingIndex" => {
-                        starting_index = text.trim().parse().unwrap_or_else(|error| {
-                            warn!("Failed to parse StartingIndex '{}': {}", text, error);
-                            0
-                        });
-                    }
-                    "RequestedCount" => {
-                        requested_count = text.trim().parse().unwrap_or_else(|error| {
-                            warn!("Failed to parse RequestedCount '{}': {}", text, error);
-                            0
-                        });
-                    }
-                    _ => {}
-                }
-            }
-            Ok(Event::Eof) => break,
+        let event = match reader.read_event() {
+            Ok(event) => event,
             Err(error) => {
                 warn!("Error parsing XML: {}, falling back to defaults", error);
                 break;
             }
-            _ => {}
+        };
+        match &event {
+            Event::Start(element) => {
+                // Strip namespace prefixes (e.g. u:ObjectID) — Samsung often sends
+                // fully-qualified SOAP element names that must still match.
+                current_element = local_xml_name(element.name().as_ref()).to_string();
+                text.clear();
+            }
+            Event::End(element) => {
+                if local_xml_name(element.name().as_ref()) == current_element {
+                    let value = text.trim();
+                    match current_element.as_str() {
+                        "ObjectID" => {
+                            object_id = if value.is_empty() {
+                                "0".to_string()
+                            } else {
+                                value.to_string()
+                            };
+                        }
+                        "BrowseFlag" => {
+                            browse_flag = match value {
+                                "BrowseMetadata" => BrowseFlag::Metadata,
+                                _ => BrowseFlag::DirectChildren,
+                            };
+                        }
+                        "StartingIndex" => {
+                            starting_index = value.parse().unwrap_or_else(|error| {
+                                warn!("Failed to parse StartingIndex '{}': {}", value, error);
+                                0
+                            });
+                        }
+                        "RequestedCount" => {
+                            requested_count = value.parse().unwrap_or_else(|error| {
+                                warn!("Failed to parse RequestedCount '{}': {}", value, error);
+                                0
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+                current_element.clear();
+                text.clear();
+            }
+            Event::Eof => break,
+            event => {
+                crate::xml_text::push_text(&mut text, event);
+            }
         }
-        buffer.clear();
     }
 
     debug!(

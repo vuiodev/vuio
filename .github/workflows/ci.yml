@@ -684,7 +684,7 @@ jobs:
       - name: Build binary
         env:
           RUSTC_WRAPPER: sccache
-          # The C in ring, SQLite and libxaac is compiled against musl too;
+          # The C in aws-lc, SQLite and libxaac is compiled against musl too;
           # libxaac's cmake build is handed the same compiler. cargo-zigbuild
           # sets the armv7 one itself.
           CC_x86_64_unknown_linux_musl: musl-gcc

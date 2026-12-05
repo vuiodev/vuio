@@ -7,6 +7,7 @@ pub mod client;
 pub mod diagnostics;
 pub mod eventing;
 mod format;
+mod object_id;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 #[cfg(all(feature = "dashboard", feature = "mediainfo"))]

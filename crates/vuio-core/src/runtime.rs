@@ -165,7 +165,9 @@ impl Runtime {
     pub fn start(options: RuntimeOptions) -> RuntimeHandle {
         // Hosts embedding VuIO may not otherwise select a rustls provider.
         // Installation is process-global and harmless when a host selected one first.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // aws-lc-rs, rustls's default provider: its key exchange offers the
+        // post-quantum hybrid X25519MLKEM768 first.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let cancellation = CancellationToken::new();
         let internal = options.into_internal(cancellation.clone());
         spawn(crate::lifecycle::ApplicationRunner::run(internal), cancellation)

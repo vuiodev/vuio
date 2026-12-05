@@ -16,7 +16,8 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn run() -> anyhow::Result<()> {
-    rustls::crypto::ring::default_provider()
+    // aws-lc-rs: rustls's default provider, with post-quantum key exchange.
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("Failed to install rustls crypto provider");
 

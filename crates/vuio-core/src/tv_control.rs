@@ -47,6 +47,15 @@ fn renderer_error(operation: &str, response: &HttpResponse) -> anyhow::Error {
     )
 }
 
+/// The text of an element cut out of a renderer's response: `&amp;` in a
+/// `TrackURI` is `&`, or the URI never equals the one we sent. Renderers are
+/// not always well-formed, so text that does not unescape is kept as sent.
+fn unescape_or_raw(value: &str) -> String {
+    quick_xml::escape::unescape(value)
+        .map(std::borrow::Cow::into_owned)
+        .unwrap_or_else(|_| value.to_string())
+}
+
 fn renderer_soap_body(response: &HttpResponse, operation: &str) -> Result<String> {
     anyhow::ensure!(
         !response.truncated,
@@ -160,6 +169,98 @@ pub async fn discover_tvs() -> Result<Vec<DiscoveredTv>> {
     Ok(tvs)
 }
 
+/// What a MediaRenderer's device description says about it.
+#[derive(Debug, PartialEq, Eq)]
+struct RendererDescription {
+    friendly_name: String,
+    model_name: String,
+    /// As written in the description: relative to its URL, usually.
+    control_url: String,
+    udn: String,
+}
+
+/// Read a device description, or `None` if it is not a MediaRenderer with an
+/// AVTransport control URL.
+fn parse_renderer_description(body: &str) -> Result<Option<RendererDescription>> {
+    let mut reader = Reader::from_str(body);
+
+    let mut friendly_name = String::new();
+    let mut model_name = String::new();
+    let mut control_url = String::new();
+    let mut udn = String::new();
+    let mut is_media_renderer = false;
+    let mut in_av_transport_service = false;
+    let mut current_element = String::new();
+    let mut current_service_type = String::new();
+    // A name like `Alex&apos;s TV` arrives in pieces; collect them up to the end
+    // tag before reading it. See `crate::xml_text`.
+    let mut text = String::new();
+
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                current_element = e.name().as_ref().to_owned();
+                text.clear();
+            }
+            Ok(Event::End(e)) => {
+                let name = e.name().as_ref().to_owned();
+                if name == current_element {
+                    let text = std::mem::take(&mut text);
+                    match current_element.as_str() {
+                        "friendlyName" if friendly_name.is_empty() => {
+                            friendly_name = text;
+                        }
+                        "modelName" if model_name.is_empty() => {
+                            model_name = text;
+                        }
+                        "UDN" if udn.is_empty() => {
+                            udn = text;
+                        }
+                        "deviceType" if text.contains("MediaRenderer") => {
+                            is_media_renderer = true;
+                        }
+                        "serviceType" => {
+                            if text.contains("AVTransport") {
+                                in_av_transport_service = true;
+                            }
+                            current_service_type = text;
+                        }
+                        "controlURL" if in_av_transport_service && control_url.is_empty() => {
+                            control_url = text;
+                            in_av_transport_service = false;
+                        }
+                        _ => {}
+                    }
+                }
+                if name == "service" {
+                    if !current_service_type.contains("AVTransport") {
+                        in_av_transport_service = false;
+                    }
+                    current_service_type.clear();
+                }
+                current_element.clear();
+                text.clear();
+            }
+            Ok(ref event) if crate::xml_text::push_text(&mut text, event) => {}
+            Ok(Event::Eof) => break,
+            Err(error) => return Err(error.into()),
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    if !is_media_renderer || friendly_name.is_empty() || control_url.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(RendererDescription {
+        friendly_name,
+        model_name,
+        control_url,
+        udn,
+    }))
+}
+
 /// Fetch and parse a UPnP device descriptor XML to extract TV info
 async fn fetch_tv_info(
     client: &HttpClient,
@@ -178,71 +279,15 @@ async fn fetch_tv_info(
     anyhow::ensure!(!response.truncated, "renderer descriptor is too large");
     let body = std::str::from_utf8(&response.body).context("renderer descriptor is not UTF-8")?;
 
-    let mut reader = Reader::from_str(body);
-
-    let mut friendly_name = String::new();
-    let mut model_name = String::new();
-    let mut control_url = String::new();
-    let mut udn = String::new();
-    let mut is_media_renderer = false;
-    let mut in_av_transport_service = false;
-    let mut current_element = String::new();
-    let mut current_service_type = String::new();
-
-    let mut buf = Vec::new();
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) => {
-                current_element = e.name().as_ref().to_owned();
-            }
-            Ok(Event::Text(e)) => {
-                let text = quick_xml::escape::unescape(e.as_ref())?.into_owned();
-                match current_element.as_str() {
-                    "friendlyName" if friendly_name.is_empty() => {
-                        friendly_name = text;
-                    }
-                    "modelName" if model_name.is_empty() => {
-                        model_name = text;
-                    }
-                    "UDN" if udn.is_empty() => {
-                        udn = text;
-                    }
-                    "deviceType" if text.contains("MediaRenderer") => {
-                        is_media_renderer = true;
-                    }
-                    "serviceType" => {
-                        current_service_type = text.clone();
-                        if text.contains("AVTransport") {
-                            in_av_transport_service = true;
-                        }
-                    }
-                    "controlURL" if in_av_transport_service && control_url.is_empty() => {
-                        control_url = text;
-                        in_av_transport_service = false;
-                    }
-                    _ => {}
-                }
-            }
-            Ok(Event::End(e)) => {
-                let name = e.name().as_ref().to_owned();
-                if name == "service" {
-                    if !current_service_type.contains("AVTransport") {
-                        in_av_transport_service = false;
-                    }
-                    current_service_type.clear();
-                }
-                current_element.clear();
-            }
-            Ok(Event::Eof) => break,
-            Err(error) => return Err(error.into()),
-            _ => {}
-        }
-        buf.clear();
-    }
-
-    if !is_media_renderer || friendly_name.is_empty() || control_url.is_empty() {
+    let Some(RendererDescription {
+        friendly_name,
+        model_name,
+        control_url,
+        udn,
+    }) = parse_renderer_description(body)?
+    else {
         return Ok(None);
-    }
+    };
 
     let joined = crate::http_client::join_path(&location_url, &control_url)?;
     let full_control_url = validate_renderer_url(&joined.to_string(), Some(responder))?;
@@ -602,7 +647,7 @@ pub async fn get_position_info(control_url: &str) -> Result<String> {
     // Extract TrackURI
     if let Some(uri_part) = text.split("<TrackURI>").nth(1) {
         if let Some(uri) = uri_part.split("</TrackURI>").next() {
-            return Ok(uri.trim().to_string());
+            return Ok(unescape_or_raw(uri.trim()));
         }
     }
 
@@ -633,7 +678,7 @@ pub async fn get_transport_state(control_url: &str) -> Result<String> {
     let text = renderer_soap_body(&resp, "GetTransportInfo")?;
     if let Some(state_part) = text.split("<CurrentTransportState>").nth(1) {
         if let Some(state) = state_part.split("</CurrentTransportState>").next() {
-            return Ok(state.trim().to_string());
+            return Ok(unescape_or_raw(state.trim()));
         }
     }
 

@@ -27,7 +27,7 @@
 
 use notify::RecursiveMode;
 use notify_debouncer_full::file_id::{get_file_id, FileId};
-use notify_debouncer_full::FileIdCache;
+use notify_debouncer_full::{FileIdCache, WatchRoot};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tracing::debug;
@@ -228,6 +228,12 @@ impl FileIdCache for BoundedFileIdCache {
             self.seed(path, recursive_mode == RecursiveMode::Recursive);
             return;
         }
+        self.add_single_path(path);
+    }
+
+    /// One entry, never the tree below it: the debouncer calls this for an
+    /// entry of a non-recursive watch, whose descendants it is not told about.
+    fn add_single_path(&mut self, path: &Path) {
         if let Ok(id) = get_file_id(path) {
             self.remember(path, id);
         }
@@ -256,7 +262,7 @@ impl FileIdCache for BoundedFileIdCache {
     /// system is already under load. The dropped events are handled where it
     /// matters instead: the watcher marks those roots dirty and the media service
     /// rescans them against the index, which needs no file ids.
-    fn rescan(&mut self, _roots: &[(PathBuf, RecursiveMode)]) {}
+    fn rescan(&mut self, _roots: &[WatchRoot]) {}
 }
 
 #[cfg(test)]
@@ -444,12 +450,33 @@ mod tests {
     }
 
     #[test]
+    fn a_single_path_is_cached_without_its_tree() {
+        let temp = tempfile::tempdir().unwrap();
+        let nested = temp.path().join("Album");
+        fs::create_dir(&nested).unwrap();
+        write_files(&nested, 3);
+
+        let mut cache = BoundedFileIdCache::with_capacity(100);
+        cache.add_single_path(&nested);
+
+        assert_eq!(
+            cache.len(),
+            1,
+            "only the entry itself, not what is below it"
+        );
+        assert!(cache.cached_file_id(&nested).is_some());
+    }
+
+    #[test]
     fn rescan_does_not_rewalk() {
         let temp = tempfile::tempdir().unwrap();
         write_files(temp.path(), 5);
 
         let mut cache = BoundedFileIdCache::with_capacity(100);
-        cache.rescan(&[(temp.path().to_path_buf(), RecursiveMode::Recursive)]);
+        cache.rescan(&[WatchRoot::new(
+            temp.path().to_path_buf(),
+            RecursiveMode::Recursive,
+        )]);
 
         assert!(cache.is_empty(), "a dropped-event rescan must not walk");
     }

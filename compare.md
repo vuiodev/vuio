@@ -25,7 +25,7 @@ A comprehensive technical and functional comparison between **VuIO** and popular
 | Feature | VuIO | Jellyfin | Plex | Emby | MiniDLNA | Universal Media Server |
 |---|---|---|---|---|---|---|
 | **DLNA / UPnP Media Server** | ✅ Full (SSDP, mDNS, DIDL-Lite, browse cache) | ✅ Basic | ✅ Basic | ✅ Basic | ✅ Full | ✅ Full |
-| **Google Cast / Chromecast** | ✅ Native direct casting (Rust `ring` TLS) | ✅ Via web/app client | ✅ Via web/app client | ✅ Via web/app client | ❌ None | ⚠️ Limited |
+| **Google Cast / Chromecast** | ✅ Native direct casting (Rust `aws-lc-rs` TLS) | ✅ Via web/app client | ✅ Via web/app client | ✅ Via web/app client | ❌ None | ⚠️ Limited |
 | **AirPlay Video / Audio** | ✅ Native AirPlay discovery & streaming | ❌ Via third-party | ❌ Via third-party | ❌ Via third-party | ❌ None | ❌ None |
 | **HLS Stream In-Browser** | ✅ Yes (segmented on-the-fly HLS) | ✅ Yes | ✅ Yes | ✅ Yes | ❌ None | ✅ Yes |
 | **HTTP Byte-Range Streaming** | ✅ Yes (Sub-millisecond 4K seek) | ✅ Yes | ✅ Yes | ✅ Yes | ✅ Yes | ✅ Yes |

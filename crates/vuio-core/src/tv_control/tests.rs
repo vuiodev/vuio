@@ -37,3 +37,60 @@ fn transport_xml_can_omit_metadata_for_strict_renderers() {
     assert!(xml.contains("<CurrentURIMetaData></CurrentURIMetaData>"));
     assert!(!xml.contains("DIDL-Lite"));
 }
+
+#[test]
+fn renderer_description_resolves_references_in_names() {
+    // quick-xml hands `Alex&apos;s TV` over as three pieces; keeping the first
+    // one listed this renderer as "Alex".
+    let description = r#"<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <device>
+    <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+    <friendlyName>Alex&apos;s TV &amp; Sound &#x1F4FA;</friendlyName>
+    <modelName>VIERA &lt;2024&gt;</modelName>
+    <UDN>uuid:4d696e69-444c-164e-9d41-b827eb000000</UDN>
+    <serviceList>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>
+        <controlURL>/cm/control</controlURL>
+      </service>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+        <controlURL>/upnp/control?service=AVTransport&amp;instance=0</controlURL>
+      </service>
+    </serviceList>
+  </device>
+</root>"#;
+    assert_eq!(
+        parse_renderer_description(description).unwrap(),
+        Some(RendererDescription {
+            friendly_name: "Alex's TV & Sound 📺".to_owned(),
+            model_name: "VIERA <2024>".to_owned(),
+            control_url: "/upnp/control?service=AVTransport&instance=0".to_owned(),
+            udn: "uuid:4d696e69-444c-164e-9d41-b827eb000000".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn renderer_description_without_av_transport_is_not_a_renderer() {
+    let description = r#"<root><device>
+      <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+      <friendlyName>Speaker</friendlyName>
+      <serviceList><service>
+        <serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>
+        <controlURL>/rc</controlURL>
+      </service></serviceList>
+    </device></root>"#;
+    assert_eq!(parse_renderer_description(description).unwrap(), None);
+}
+
+#[test]
+fn renderer_response_values_are_unescaped() {
+    assert_eq!(
+        unescape_or_raw("http://192.168.1.2/a?x=1&amp;y=2"),
+        "http://192.168.1.2/a?x=1&y=2"
+    );
+    // A renderer that sends a bare `&` gets its text back as it sent it.
+    assert_eq!(unescape_or_raw("a & b"), "a & b");
+}

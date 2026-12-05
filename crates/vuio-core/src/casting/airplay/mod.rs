@@ -2166,28 +2166,36 @@ fn socket_endpoint(device: &RendererDevice) -> anyhow::Result<SocketAddr> {
 fn parse_playback_info(xml: &str) -> anyhow::Result<HashMap<String, f64>> {
     let mut reader = Reader::from_str(xml);
     let mut current = String::new();
+    // Read at the end tag: references split an element's text into pieces.
+    let mut text = String::new();
     let mut pending_key = None;
     let mut values = HashMap::new();
     loop {
         match reader.read_event()? {
             Event::Start(element) => {
                 current = element.name().as_ref().to_owned();
+                text.clear();
             }
-            Event::Text(text) => {
-                let value = text.as_ref().to_owned();
-                match current.as_str() {
-                    "key" => pending_key = Some(value),
-                    "real" | "integer" => {
-                        if let (Some(key), Ok(number)) = (pending_key.take(), value.parse()) {
-                            values.insert(key, number);
+            Event::End(element) => {
+                if element.name().as_ref() == current {
+                    let value = std::mem::take(&mut text);
+                    match current.as_str() {
+                        "key" => pending_key = Some(value),
+                        "real" | "integer" => {
+                            if let (Some(key), Ok(number)) = (pending_key.take(), value.parse()) {
+                                values.insert(key, number);
+                            }
                         }
+                        _ => {}
                     }
-                    _ => {}
                 }
+                current.clear();
+                text.clear();
             }
-            Event::End(_) => current.clear(),
             Event::Eof => break,
-            _ => {}
+            event => {
+                crate::xml_text::push_text(&mut text, &event);
+            }
         }
     }
     Ok(values)
@@ -2350,6 +2358,13 @@ mod tests {
         assert_eq!(values.get("duration"), Some(&83.5));
         assert_eq!(values.get("position"), Some(&12.25));
         assert_eq!(values.get("rate"), Some(&1.0));
+
+        // A key with a reference in it is one key, not its last piece.
+        let values = parse_playback_info(
+            "<plist>\n<dict>\n\t<key>loaded&amp;ready</key>\n\t<real>4</real>\n</dict>\n</plist>",
+        )
+        .unwrap();
+        assert_eq!(values.get("loaded&ready"), Some(&4.0));
     }
 
     #[test]
