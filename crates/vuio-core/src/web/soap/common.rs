@@ -1,33 +1,38 @@
 use super::*;
+use crate::web::object_id::FolderPath;
 
-pub(super) fn parse_dir_index_prefix(path_prefix_str: &str) -> (Option<usize>, &str) {
-    if path_prefix_str.starts_with('d') {
-        let chars = path_prefix_str.chars().skip(1);
-        let mut num_str = String::new();
-        for c in chars {
-            if c.is_ascii_digit() {
-                num_str.push(c);
-            } else {
-                break;
-            }
-        }
-        if !num_str.is_empty() {
-            if let Ok(idx) = num_str.parse::<usize>() {
-                let prefix_len = 1 + num_str.len();
-                let rem = path_prefix_str
-                    .get(prefix_len..)
-                    .unwrap_or_default()
-                    .trim_start_matches('/');
-                (Some(idx), rem)
-            } else {
-                (None, path_prefix_str)
-            }
-        } else {
-            (None, path_prefix_str)
-        }
-    } else {
-        (None, path_prefix_str)
-    }
+/// The folder on disk that the path of a folder id names (the part after
+/// `video/`, `image/` or `audio/folders/`), or `None` if no listing could have
+/// minted that id. A leading `d<n>` picks library `n`; see `web::object_id`.
+pub(super) fn folder_on_disk<D: DatabaseManager + 'static>(
+    state: &AppState<D>,
+    libraries: &[crate::config::MonitoredDirectoryConfig],
+    path: &str,
+) -> Option<PathBuf> {
+    let folder = FolderPath::parse(path, libraries.len())?;
+    let root = match folder.library.and_then(|index| libraries.get(index)) {
+        Some(library) => PathBuf::from(&library.path),
+        None => state.current_config().get_primary_media_dir(),
+    };
+    Some(folder.under(root))
+}
+
+/// What a folder id's path calls the folder: its decoded name, or for a bare
+/// `d<n>` the library's own folder name, as the listing of libraries shows it.
+pub(super) fn folder_title(
+    libraries: &[crate::config::MonitoredDirectoryConfig],
+    path: &str,
+) -> Option<String> {
+    let folder = FolderPath::parse(path, libraries.len())?;
+    folder.name().or_else(|| {
+        let library = libraries.get(folder.library?)?;
+        Some(
+            std::path::Path::new(&library.path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| library.path.clone()),
+        )
+    })
 }
 
 pub(super) fn build_soap_response(action: &str, service_type: &str, content: &str) -> Response {

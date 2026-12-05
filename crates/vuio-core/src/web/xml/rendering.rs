@@ -433,7 +433,11 @@ pub(crate) fn directory_container_id(object_id: &str, path: &str, name: &str) ->
     {
         format!("{}/{}", object_id.trim_end_matches('/'), path)
     } else {
-        format!("{}/{}", object_id.trim_end_matches('/'), name)
+        format!(
+            "{}/{}",
+            object_id.trim_end_matches('/'),
+            crate::web::object_id::encode_folder_segment(name)
+        )
     }
 }
 

@@ -400,16 +400,29 @@ fn an_unrecognized_music_path_is_not_a_node() {
 }
 
 #[test]
-fn test_parse_dir_index_prefix() {
-    assert_eq!(parse_dir_index_prefix("d0"), (Some(0), ""));
-    assert_eq!(parse_dir_index_prefix("d0/movies"), (Some(0), "movies"));
+fn folder_titles_decode_names_and_name_libraries() {
+    let library = |path: &str| crate::config::MonitoredDirectoryConfig {
+        path: path.to_owned(),
+        recursive: true,
+        case_sensitive: None,
+        extensions: None,
+        exclude_patterns: None,
+        validation_mode: crate::config::ValidationMode::Skip,
+    };
+    let libraries = [library("/media/Films"), library("/media/Series")];
+
+    assert_eq!(folder_title(&libraries, "d1").as_deref(), Some("Series"));
     assert_eq!(
-        parse_dir_index_prefix("d12/movies/action"),
-        (Some(12), "movies/action")
+        folder_title(&libraries, "d1/Kids/Andy%27s Adventures").as_deref(),
+        Some("Andy's Adventures")
     );
-    assert_eq!(parse_dir_index_prefix("d0/"), (Some(0), ""));
-    assert_eq!(parse_dir_index_prefix("movies"), (None, "movies"));
-    assert_eq!(parse_dir_index_prefix("d"), (None, "d"));
-    assert_eq!(parse_dir_index_prefix("dx"), (None, "dx"));
-    assert_eq!(parse_dir_index_prefix(""), (None, ""));
+    // A folder really called `d0` is spelled `%640` and is itself.
+    assert_eq!(folder_title(&libraries, "d0/%640").as_deref(), Some("d0"));
+    assert_eq!(folder_title(&libraries, "%640").as_deref(), Some("d0"));
+    assert_eq!(
+        folder_title(&libraries, "Movies/").as_deref(),
+        Some("Movies")
+    );
+    assert_eq!(folder_title(&libraries, ""), None);
+    assert_eq!(folder_title(&libraries, "a/%2E%2E"), None);
 }

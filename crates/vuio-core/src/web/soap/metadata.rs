@@ -72,6 +72,10 @@ pub(super) async fn resolve_container_metadata<D: DatabaseManager + 'static>(
         );
     }
 
+    // Folder titles come from the id, whose names are encoded and whose
+    // leading `d<n>` names a library rather than a folder.
+    let libraries = state.media_directories.read().await.clone();
+
     // Music containers describe themselves, so their title, parent and class
     // come from the same place the browse response builds them from. Samsung
     // decides a folder is empty from childCount, so a container that is known
@@ -81,8 +85,10 @@ pub(super) async fn resolve_container_metadata<D: DatabaseManager + 'static>(
         match parse_music_path(audio_path) {
             Some(MusicNode::Folders(folder)) if !folder.is_empty() => {
                 let count = count_media_folder_children(state, "audio/", &folder).await;
+                let title = folder_title(&libraries, &folder);
                 let node = MusicNode::Folders(folder);
-                return (node.parent_id(), node.title(), node.class(), count.max(1));
+                let title = title.unwrap_or_else(|| node.title());
+                return (node.parent_id(), title, node.class(), count.max(1));
             }
             Some(node) => {
                 let count = music_child_count(&node, state).await;
@@ -99,59 +105,42 @@ pub(super) async fn resolve_container_metadata<D: DatabaseManager + 'static>(
                     .rsplit_once('/')
                     .map(|(parent, _)| parent.to_string())
                     .unwrap_or_else(|| "audio".to_string());
-                let title = audio_path
-                    .rsplit('/')
-                    .next()
-                    .filter(|part| !part.is_empty())
-                    .unwrap_or("Music")
-                    .to_string();
+                let title =
+                    folder_title(&libraries, audio_path).unwrap_or_else(|| "Music".to_string());
                 return (parent, title, STORAGE_FOLDER, count.max(1));
             }
         }
     }
 
-    let (media_filter, path_prefix, parent_id, title) =
-        if let Some(rest) = object_id.strip_prefix("video") {
-            let rest = rest.trim_start_matches('/');
-            let title = rest
-                .rsplit('/')
-                .next()
-                .filter(|part| !part.is_empty())
-                .unwrap_or("Video")
-                .to_string();
-            let parent = if rest.is_empty() {
-                "0".to_string()
-            } else if let Some((parent, _)) = object_id.rsplit_once('/') {
-                parent.to_string()
-            } else {
-                "0".to_string()
-            };
-            ("video/", rest.to_string(), parent, title)
-        } else if let Some(rest) = object_id.strip_prefix("image") {
-            let rest = rest.trim_start_matches('/');
-            let title = rest
-                .rsplit('/')
-                .next()
-                .filter(|part| !part.is_empty())
-                .unwrap_or("Pictures")
-                .to_string();
-            let parent = object_id
-                .rsplit_once('/')
-                .map(|(parent, _)| parent.to_string())
-                .unwrap_or_else(|| "0".to_string());
-            ("image/", rest.to_string(), parent, title)
+    let (media_filter, path_prefix, parent_id, title) = if let Some(rest) =
+        object_id.strip_prefix("video")
+    {
+        let rest = rest.trim_start_matches('/');
+        let title = folder_title(&libraries, rest).unwrap_or_else(|| "Video".to_string());
+        let parent = if rest.is_empty() {
+            "0".to_string()
+        } else if let Some((parent, _)) = object_id.rsplit_once('/') {
+            parent.to_string()
         } else {
-            let title = object_id
-                .rsplit('/')
-                .next()
-                .unwrap_or(object_id)
-                .to_string();
-            let parent = object_id
-                .rsplit_once('/')
-                .map(|(parent, _)| parent.to_string())
-                .unwrap_or_else(|| "0".to_string());
-            ("", object_id.to_string(), parent, title)
+            "0".to_string()
         };
+        ("video/", rest.to_string(), parent, title)
+    } else if let Some(rest) = object_id.strip_prefix("image") {
+        let rest = rest.trim_start_matches('/');
+        let title = folder_title(&libraries, rest).unwrap_or_else(|| "Pictures".to_string());
+        let parent = object_id
+            .rsplit_once('/')
+            .map(|(parent, _)| parent.to_string())
+            .unwrap_or_else(|| "0".to_string());
+        ("image/", rest.to_string(), parent, title)
+    } else {
+        let title = folder_title(&libraries, object_id).unwrap_or_else(|| object_id.to_string());
+        let parent = object_id
+            .rsplit_once('/')
+            .map(|(parent, _)| parent.to_string())
+            .unwrap_or_else(|| "0".to_string());
+        ("", object_id.to_string(), parent, title)
+    };
 
     let count = count_media_folder_children(state, media_filter, &path_prefix).await;
     (
@@ -190,8 +179,6 @@ pub(super) async fn count_media_folder_children<D: DatabaseManager + 'static>(
 ) -> usize {
     let monitored_dirs = state.media_directories.read().await.clone();
     let unavailable_roots = state.unavailable_roots.read().await.clone();
-    let (dir_index_opt, relative_path) = parse_dir_index_prefix(path_prefix_str);
-
     if path_prefix_str.is_empty() && monitored_dirs.len() > 1 {
         return monitored_dirs
             .iter()
@@ -202,23 +189,8 @@ pub(super) async fn count_media_folder_children<D: DatabaseManager + 'static>(
             .count();
     }
 
-    let browse_path = match dir_index_opt {
-        Some(idx) if idx < monitored_dirs.len() => {
-            let base_path = PathBuf::from(&monitored_dirs[idx].path);
-            if relative_path.is_empty() {
-                base_path
-            } else {
-                base_path.join(relative_path)
-            }
-        }
-        _ => {
-            let media_root = state.current_config().get_primary_media_dir();
-            if path_prefix_str.is_empty() {
-                media_root
-            } else {
-                media_root.join(path_prefix_str)
-            }
-        }
+    let Some(browse_path) = folder_on_disk(state, &monitored_dirs, path_prefix_str) else {
+        return 0;
     };
 
     if !browse_path.is_dir()

@@ -18,36 +18,11 @@
 
 use super::*;
 use crate::database::{MusicCategoryFilter, MusicCategoryType};
+use crate::web::object_id::{decode_segment, encode_segment};
 use crate::web::xml::{container_class, generate_container_list_response, ContainerSpec};
-use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, CONTROLS};
-
-/// Characters that must not survive into an object id verbatim.
-///
-/// `/` is the path separator, `%` is the escape itself, and `!` introduces a
-/// structural segment. The rest are escaped because they are awkward inside XML
-/// attributes and URLs even though the writer already escapes XML.
-const ID_SEGMENT: &AsciiSet = &CONTROLS
-    .add(b'%')
-    .add(b'/')
-    .add(b'!')
-    .add(b'?')
-    .add(b'#')
-    .add(b'&')
-    .add(b'"')
-    .add(b'\'')
-    .add(b'<')
-    .add(b'>');
 
 /// The structural segment meaning "every track at this level".
 const ALL: &str = "!all";
-
-pub(super) fn encode_segment(value: &str) -> String {
-    utf8_percent_encode(value, ID_SEGMENT).to_string()
-}
-
-fn decode_segment(value: &str) -> String {
-    percent_decode_str(value).decode_utf8_lossy().into_owned()
-}
 
 /// Every container and track listing the music tree can address.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,7 +95,8 @@ pub(super) fn parse_music_path(audio_path: &str) -> Option<MusicNode> {
     let mut segments = path.split('/');
     let head = segments.next()?;
 
-    // The folder view keeps raw filesystem paths, which are not encoded.
+    // The folder view keeps the folder id's path as it is: its names are
+    // encoded per folder (see `object_id`), and decoded where it is resolved.
     if head == "folders" {
         let rest = path.strip_prefix("folders").unwrap_or("").trim_start_matches('/');
         return Some(MusicNode::Folders(rest.to_owned()));
@@ -311,7 +287,12 @@ impl MusicNode {
             Self::Playlist(id) => format!("Playlist {id}"),
 
             Self::Folders(path) if path.is_empty() => "Folders".to_owned(),
-            Self::Folders(path) => path.rsplit('/').next().unwrap_or("Folders").to_owned(),
+            // The path is the folder part of the id, so its names are encoded.
+            Self::Folders(path) => path
+                .rsplit('/')
+                .next()
+                .map(decode_segment)
+                .unwrap_or_else(|| "Folders".to_owned()),
         }
     }
 
