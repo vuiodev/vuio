@@ -31,7 +31,7 @@ path = "src/ac3_golden.rs"
 [dependencies]
 anyhow = "1.0"
 clap = { version = "4.6", features = ["derive"] }
-rusqlite = { version = "0.40.2", features = ["bundled", "collation"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "collation"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros"] }
 # `unstable-internals` is what core forbids a *dependent* crate from enabling,
 # because it opens every internal module and carries no stability promise. This

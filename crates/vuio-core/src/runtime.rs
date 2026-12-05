@@ -165,6 +165,10 @@ impl Runtime {
     pub fn start(options: RuntimeOptions) -> RuntimeHandle {
         // Hosts embedding VuIO may not otherwise select a rustls provider.
         // Installation is process-global and harmless when a host selected one first.
+        // rustls 0.23.48 deprecates its ring provider only because ring has no
+        // post-quantum key exchange. VuIO stays on ring until it chooses to move to
+        // aws-lc-rs; nothing it talks to needs post-quantum TLS yet.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let cancellation = CancellationToken::new();
         let internal = options.into_internal(cancellation.clone());

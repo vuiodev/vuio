@@ -58,9 +58,20 @@ pub struct NetworkDiagnostics {
 
 #[cfg(feature = "diagnostics")]
 struct DiagnosticsCollector {
-    system: sysinfo::System,
-    disks: sysinfo::Disks,
-    networks: sysinfo::Networks,
+    // `None` when sysinfo cannot read that part of the system on this host
+    // (its constructors are fallible since 0.40). Its fields then report zero,
+    // as values a platform does not support always have.
+    system: Option<sysinfo::System>,
+    disks: Option<sysinfo::Disks>,
+    networks: Option<sysinfo::Networks>,
+}
+
+/// Keep what sysinfo could read, and say once why the rest reads zero.
+#[cfg(feature = "diagnostics")]
+fn readable<T>(what: &str, result: Result<T, sysinfo::Error>) -> Option<T> {
+    result
+        .map_err(|error| tracing::debug!(%error, "runtime diagnostics cannot read {what}"))
+        .ok()
 }
 
 #[cfg(feature = "diagnostics")]
@@ -73,22 +84,24 @@ impl DiagnosticsCollector {
         // `AppState` builds one of these, including the ones in tests that never
         // take a sample. The cost is that the first sample reports no CPU usage,
         // having no earlier reading to difference against.
-        let mut system = sysinfo::System::new();
-        // The CPU list is fixed for the life of the process and is not refreshed
-        // by `refresh_cpu_usage`, so take it once here.
-        system.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing().with_cpu_usage());
+        let system = sysinfo::System::new().map(|mut system| {
+            // The CPU list is fixed for the life of the process and is not
+            // refreshed by `refresh_cpu_usage`, so take it once here.
+            system.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing().with_usage());
+            system
+        });
 
         Self {
-            system,
-            // sysinfo 0.39 FreeBSD disk enumeration calls getmntinfo and then
+            system: readable("system information", system),
+            // sysinfo 0.39 and 0.40 FreeBSD disk enumeration calls getmntinfo and then
             // slice::from_raw_parts with a pointer that fails Rust's alignment
             // UB checks (abort in debug; real UB risk in release). Skip disks
             // on FreeBSD until upstream is fixed; metrics stay at zeros.
             #[cfg(target_os = "freebsd")]
-            disks: sysinfo::Disks::new(),
+            disks: readable("disks", sysinfo::Disks::new()),
             #[cfg(not(target_os = "freebsd"))]
-            disks: sysinfo::Disks::new_with_refreshed_list(),
-            networks: sysinfo::Networks::new_with_refreshed_list(),
+            disks: readable("disks", sysinfo::Disks::new_with_refreshed_list()),
+            networks: readable("networks", sysinfo::Networks::new_with_refreshed_list()),
         }
     }
 
@@ -99,54 +112,68 @@ impl DiagnosticsCollector {
         // walked and stored every process on the host — a couple of megabytes
         // rebuilt on every sample, and `/metrics/json` samples every five seconds
         // while a dashboard is open — to answer questions about one pid.
-        self.system.refresh_memory();
-        self.system.refresh_cpu_usage();
-        if let Some(pid) = pid {
-            self.system.refresh_processes_specifics(
-                sysinfo::ProcessesToUpdate::Some(&[pid]),
-                true,
-                sysinfo::ProcessRefreshKind::nothing()
-                    .with_memory()
-                    .with_cpu()
-                    .with_tasks(),
-            );
+        if let Some(system) = self.system.as_mut() {
+            system.refresh_memory();
+            system.refresh_cpu_usage();
+            if let Some(pid) = pid {
+                system.refresh_processes_specifics(
+                    sysinfo::ProcessesToUpdate::Some(&[pid]),
+                    true,
+                    sysinfo::ProcessRefreshKind::nothing()
+                        .with_memory()
+                        .with_cpu()
+                        .with_tasks(),
+                );
+            }
         }
         #[cfg(not(target_os = "freebsd"))]
-        self.disks.refresh(true);
-        self.networks.refresh(true);
+        if let Some(disks) = self.disks.as_mut() {
+            disks.refresh(true);
+        }
+        if let Some(networks) = self.networks.as_mut() {
+            networks.refresh(true);
+        }
 
-        let load = sysinfo::System::load_average();
-        let process = pid.and_then(|pid| self.system.process(pid));
+        // Windows has no load average; it has always read as zeros there.
+        let load = sysinfo::System::load_average().unwrap_or_default();
+        let system = self.system.as_ref();
+        let process = pid
+            .zip(system)
+            .and_then(|(pid, system)| system.process(pid));
 
-        let disk_total = self
-            .disks
-            .iter()
-            .fold((0_u64, 0_u64), |(total, available), disk| {
+        let disk_total = self.disks.iter().flat_map(|disks| disks.iter()).fold(
+            (0_u64, 0_u64),
+            |(total, available), disk| {
                 (
                     total.saturating_add(disk.total_space()),
                     available.saturating_add(disk.available_space()),
                 )
-            });
-        let network_total = self.networks.iter().fold(
-            (0_u64, 0_u64, 0_u64, 0_u64, 0_u64),
-            |(received, transmitted, receive_errors, transmit_errors, mtu), (_, network)| {
-                (
-                    received.saturating_add(network.total_received()),
-                    transmitted.saturating_add(network.total_transmitted()),
-                    receive_errors.saturating_add(network.total_errors_on_received()),
-                    transmit_errors.saturating_add(network.total_errors_on_transmitted()),
-                    mtu.max(network.mtu()),
-                )
             },
         );
+        let network_total = self
+            .networks
+            .iter()
+            .flat_map(|networks| networks.iter())
+            .fold(
+                (0_u64, 0_u64, 0_u64, 0_u64, 0_u64),
+                |(received, transmitted, receive_errors, transmit_errors, mtu), (_, network)| {
+                    (
+                        received.saturating_add(network.total_received()),
+                        transmitted.saturating_add(network.total_transmitted()),
+                        receive_errors.saturating_add(network.total_errors_on_received()),
+                        transmit_errors.saturating_add(network.total_errors_on_transmitted()),
+                        mtu.max(network.mtu()),
+                    )
+                },
+            );
 
         RuntimeDiagnostics {
             system: SystemDiagnostics {
-                uptime_seconds: sysinfo::System::uptime(),
-                total_memory_bytes: self.system.total_memory(),
-                available_memory_bytes: self.system.available_memory(),
-                cpu_count: self.system.cpus().len(),
-                global_cpu_usage_percent: self.system.global_cpu_usage(),
+                uptime_seconds: sysinfo::System::uptime().unwrap_or(0),
+                total_memory_bytes: system.map_or(0, sysinfo::System::total_memory),
+                available_memory_bytes: system.map_or(0, sysinfo::System::available_memory),
+                cpu_count: system.map_or(0, |system| system.cpus().len()),
+                global_cpu_usage_percent: system.map_or(0.0, sysinfo::System::global_cpu_usage),
                 load_average_one: load.one,
                 load_average_five: load.five,
                 load_average_fifteen: load.fifteen,
@@ -163,12 +190,12 @@ impl DiagnosticsCollector {
                 open_files: process.and_then(sysinfo::Process::open_files),
             },
             disks: DiskDiagnostics {
-                filesystems: self.disks.len(),
+                filesystems: self.disks.as_ref().map_or(0, |disks| disks.len()),
                 total_bytes: disk_total.0,
                 available_bytes: disk_total.1,
             },
             network: NetworkDiagnostics {
-                interfaces: self.networks.len(),
+                interfaces: self.networks.as_ref().map_or(0, |networks| networks.len()),
                 total_received_bytes: network_total.0,
                 total_transmitted_bytes: network_total.1,
                 receive_errors: network_total.2,

@@ -165,15 +165,15 @@ futures-util = "0.3"
 async-stream = "0.3"
 libc = "0.2"
 chrono = { version = "0.4", features = ["serde"] }
-notify = "8.2"
-notify-debouncer-full = "0.7"
+notify = "9.0"
+notify-debouncer-full = "0.8"
 toml = "1.2"
 toml_edit = "0.25"
 serde_json = "1.0"
 dirs = "7.0"
 hostname = "0.4"
 ipnet = "2.12"
-http = "1.5"
+http = "1.6"
 http-body-util = "0.1"
 hyper = { version = "1.13", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
@@ -185,9 +185,9 @@ percent-encoding = "2.3"
 # Media text arrives in whichever normalization form the tagger or filesystem
 # used; comparing and indexing it requires one form. See `src/text.rs`.
 unicode-normalization = "0.1"
-sysinfo = { version = "0.39", default-features = false, features = ["system", "disk", "network"], optional = true }
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk", "network"], optional = true }
 socket2 = { version = "0.6", features = ["all"] }
-mdns-sd = { version = "0.21", default-features = false, features = ["async"] }
+mdns-sd = { version = "0.22", default-features = false, features = ["async"] }
 vuio-cast = { path = "../vuio-cast", version = "0.0.4", default-features = false, optional = true }
 vuio-web = { path = "../vuio-web", version = "0.0.54", optional = true }
 jwalk = "0.9"
@@ -212,7 +212,7 @@ vuio-codec-ac3 = { version = "0.0.1", path = "../vuio-codec-ac3", optional = tru
 oxideav-dts = { package = "vuio-codec-dts", version = "0.0.1", path = "../vuio-codec-dts", optional = true }
 xaac-rs = { version = "0.2", path = "../vendor/xaac-rs", optional = true }
 # `functions` registers the `nfc()` scalar the normalization migration uses.
-rusqlite = { version = "0.40.2", features = ["bundled", "collation", "functions"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "collation", "functions"] }
 # Only the `mediainfo` feature uses this, and only to talk to public metadata APIs
 # over TLS. `rustls-no-provider` rather than a provider-selecting feature because
 # `Runtime::start` already installs the ring provider process-wide, and a second
@@ -220,7 +220,7 @@ rusqlite = { version = "0.40.2", features = ["bundled", "collation", "functions"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",

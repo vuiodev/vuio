@@ -196,7 +196,9 @@ impl ConfigManager {
     ) -> Result<
         notify_debouncer_full::Debouncer<notify::RecommendedWatcher, notify_debouncer_full::NoCache>,
     > {
-        use notify_debouncer_full::{new_debouncer_opt, DebounceEventResult, Debouncer, NoCache};
+        use notify_debouncer_full::{
+            new_debouncer_opt, Config, DebounceEventResult, Debouncer, NoCache,
+        };
         use tokio::sync::mpsc;
 
         let (tx, mut rx) = mpsc::channel(100);
@@ -208,13 +210,11 @@ impl ConfigManager {
         // exactly one path compared by equality. Renames are never stitched here, so
         // the ids would be built and never read.
         let mut debouncer: Debouncer<notify::RecommendedWatcher, NoCache> = new_debouncer_opt(
-            Duration::from_millis(500),
-            None,
+            Config::default().with_timeout(Duration::from_millis(500)),
             move |result: DebounceEventResult| {
                 let _ = tx.try_send(result);
             },
             NoCache::new(),
-            notify::Config::default(),
         )?;
 
         // Two watches, both one level deep.

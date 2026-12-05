@@ -16,6 +16,10 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn run() -> anyhow::Result<()> {
+    // rustls 0.23.48 deprecates its ring provider only because ring has no
+    // post-quantum key exchange. VuIO stays on ring until it chooses to move to
+    // aws-lc-rs; nothing it talks to needs post-quantum TLS yet.
+    #[allow(deprecated)]
     rustls::crypto::ring::default_provider()
         .install_default()
         .expect("Failed to install rustls crypto provider");

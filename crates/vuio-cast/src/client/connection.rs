@@ -14,6 +14,7 @@
 //! certificate (uncommon).
 
 use rustls::ClientConfig;
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::ServerName;
 use std::sync::Arc;
 use tokio::net::TcpStream;
@@ -21,6 +22,16 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use crate::error::{Error, Result};
+
+/// The rustls provider this crate uses: ring.
+///
+/// rustls 0.23.48 deprecates its ring provider only because ring has no
+/// post-quantum key exchange. VuIO stays on ring until it chooses to move to
+/// aws-lc-rs; nothing it talks to needs post-quantum TLS yet.
+#[allow(deprecated)]
+pub(crate) fn crypto_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
 
 /// Establish a TLS connection to a Cast device.
 ///
@@ -102,7 +113,7 @@ impl rustls::client::danger::ServerCertVerifier for NoCertVerification {
             message,
             cert,
             dss,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &crypto_provider().signature_verification_algorithms,
         )
     }
 
@@ -116,12 +127,12 @@ impl rustls::client::danger::ServerCertVerifier for NoCertVerification {
             message,
             cert,
             dss,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &crypto_provider().signature_verification_algorithms,
         )
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        crypto_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
