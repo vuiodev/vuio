@@ -62,6 +62,8 @@ impl ConfigGenerator {
         server_table["interface"] = value(&config.server.interface);
         server_table["name"] = value(&config.server.name);
         server_table["uuid"] = value(&config.server.uuid);
+        // `as_str` is the spelling the parser accepts, so the two cannot drift.
+        server_table["root_container"] = value(config.server.root_container.as_str());
 
         // An omitted key is the only faithful encoding of `None`: `ip = ""` reloads as
         // `Some("")`, so a load/save/load cycle would not reproduce the config it
@@ -503,8 +505,8 @@ mod tests {
     use crate::config::validation::ConfigValidator;
     use crate::config::{
         AppConfig, DatabaseConfig, ManagementConfig, McpConfig, MediaConfig, MediaInfoConfig,
-        MonitoredDirectoryConfig, NetworkConfig, NetworkInterfaceConfig, ServerConfig,
-        TranscodeConfig, ValidationMode, WebUiConfig,
+        MonitoredDirectoryConfig, NetworkConfig, NetworkInterfaceConfig, RootContainer,
+        ServerConfig, TranscodeConfig, ValidationMode, WebUiConfig,
     };
     use uuid::Uuid;
 
@@ -520,6 +522,7 @@ mod tests {
                 name: "Test Server".to_string(),
                 uuid: Uuid::new_v4().to_string(),
                 ip: Some("192.168.1.100".to_string()),
+                root_container: RootContainer::Folders,
             },
             network: NetworkConfig {
                 interface_selection: NetworkInterfaceConfig::Specific("eth0".to_string()),
@@ -569,6 +572,7 @@ mod tests {
         assert!(toml_content.contains("interface = \"127.0.0.1\""));
         assert!(toml_content.contains("name = \"Test Server\""));
         assert!(toml_content.contains("ip = \"192.168.1.100\""));
+        assert!(toml_content.contains("root_container = \"folders\""));
         assert!(toml_content.contains("interface_selection = \"eth0\""));
         assert!(toml_content.contains("multicast_ttl = 8"));
         assert!(toml_content.contains("announce_interval_seconds = 60"));
@@ -601,6 +605,7 @@ mod tests {
         assert_eq!(parsed_config.server.interface, "127.0.0.1");
         assert_eq!(parsed_config.server.name, "Test Server");
         assert_eq!(parsed_config.server.ip, Some("192.168.1.100".to_string()));
+        assert_eq!(parsed_config.server.root_container, RootContainer::Folders);
         assert_eq!(parsed_config.network.multicast_ttl, 8);
         assert_eq!(parsed_config.network.announce_interval_seconds, 60);
         assert!(!parsed_config.media.scan_on_startup);
@@ -634,6 +639,7 @@ mod tests {
                 name: "VuIO Server".to_string(),
                 uuid: Uuid::new_v4().to_string(),
                 ip: None, // Test None case
+                root_container: RootContainer::Standard,
             },
             network: NetworkConfig {
                 interface_selection: NetworkInterfaceConfig::Auto,
@@ -680,6 +686,11 @@ mod tests {
 
         // Verify empty optional fields are handled correctly
         assert!(!toml_content.contains("ip ="));
+        // Dropping `ip` keeps the comment that explains the key after it.
+        assert!(toml_content.contains(
+            "# What a DLNA client shows when it opens the server.\n#   standard  Video, Music, Pictures and Radio\n"
+        ));
+        assert!(toml_content.contains("root_container = \"standard\""));
         assert!(toml_content.contains("interface_selection = \"Auto\""));
         // Extensions and exclude_patterns should not be present when None/empty
         assert!(!toml_content.contains("extensions = []"));

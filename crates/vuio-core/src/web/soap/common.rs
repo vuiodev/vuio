@@ -17,6 +17,23 @@ pub(super) fn folder_on_disk<D: DatabaseManager + 'static>(
     Some(folder.under(root))
 }
 
+/// Whether the root lists the libraries' folders rather than Video, Music,
+/// Pictures and Radio (`server.root_container = "folders"`).
+pub(super) fn folders_at_root<D: DatabaseManager>(state: &AppState<D>) -> bool {
+    state.current_config().server.root_container == crate::config::RootContainer::Folders
+}
+
+/// The folder path of an id under the folders layout's root, or `None` for any
+/// other id.
+///
+/// The folders layout browses the root as a folder whose id is `0`, so its
+/// children are spelled `0/Movies`, or `0/d1/Movies` with several libraries —
+/// the shape `video/Movies` has under Video, with no media-type filter. The
+/// parent of each is what precedes its last `/`, down to `0` itself.
+pub(super) fn root_folder_path(object_id: &str) -> Option<&str> {
+    object_id.strip_prefix("0/")
+}
+
 /// What a folder id's path calls the folder: its decoded name, or for a bare
 /// `d<n>` the library's own folder name, as the listing of libraries shows it.
 pub(super) fn folder_title(

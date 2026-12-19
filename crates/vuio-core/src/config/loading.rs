@@ -141,6 +141,18 @@ impl AppConfig {
                 .unwrap_or_else(|_| "VuIO DLNA Server".to_string()),
             uuid: std::env::var("VUIO_UUID").unwrap_or_else(|_| Uuid::new_v4().to_string()),
             ip: std::env::var("VUIO_IP").ok(),
+            root_container: std::env::var("VUIO_ROOT_CONTAINER")
+                .ok()
+                .and_then(|value| {
+                    let parsed = RootContainer::parse(&value);
+                    if parsed.is_none() {
+                        tracing::warn!(
+                            "Ignoring VUIO_ROOT_CONTAINER={value:?}: expected standard or folders"
+                        );
+                    }
+                    parsed
+                })
+                .unwrap_or_default(),
         };
 
         let network = NetworkConfig {
@@ -454,6 +466,7 @@ impl AppConfig {
                 name: Self::get_platform_server_name(&platform_config),
                 uuid: Uuid::new_v4().to_string(),
                 ip: None,
+                root_container: RootContainer::default(),
             },
             network: NetworkConfig {
                 interface_selection: NetworkInterfaceConfig::Auto,

@@ -40,7 +40,19 @@ interface = "0.0.0.0"     # Network interface to bind (0.0.0.0 for all interface
 name = "VuIO Media Server" # DLNA & AirPlay friendly name
 uuid = ""                 # Device UUID (auto-generated if empty)
 ip = ""                   # Specific IP for DLNA announcements (optional, overrides auto-detection)
+root_container = "standard" # What clients see at the root: "standard" or "folders"
 ```
+
+`root_container` sets the first screen a TV or player shows when it opens the server:
+
+- `"standard"` (the default): Video, Music, Pictures and Radio, each showing only its own
+  kind of media.
+- `"folders"`: your `[[media.directories]]` themselves, holding every kind of media
+  together, like MiniDLNA's `root_container=B`. With several directories each one is a
+  folder at the root; with a single directory its contents are shown right away. Radio
+  stations are not files in a folder, so this layout does not show them.
+
+It applies live, from the file or the Admin tab. In Docker, set `VUIO_ROOT_CONTAINER`.
 
 ### `[network]`
 
