@@ -418,7 +418,15 @@ pub async fn content_directory_control<D: DatabaseManager + 'static>(
 
             // Handle root browse request (ObjectID "0")
             if params.object_id == "0" {
+                if folders_at_root(&state) {
+                    return ContentDirectoryHandler::handle_folder_browse(&params, &state, "", "").await;
+                }
                 return ContentDirectoryHandler::handle_root_browse(&params, &state).await;
+            }
+            // A folder under the folders layout's root. Served whatever the
+            // layout, so ids a client kept from before a switch still open.
+            if let Some(path) = root_folder_path(&params.object_id) {
+                return ContentDirectoryHandler::handle_folder_browse(&params, &state, "", path).await;
             }
 
             // Determine media type and delegate to specialized handlers

@@ -604,3 +604,34 @@ fn overrides_report_what_they_force() {
     assert_eq!(forced[1], ("server.name", "Kitchen".to_string()));
     assert_eq!(forced[2], ("media.directories", "/movies".to_string()));
 }
+
+/// `server.root_container` is optional, so a file written before it existed keeps
+/// the standard root, and a misspelt layout is refused rather than quietly read as
+/// the default.
+#[test]
+fn root_container_defaults_to_standard_and_rejects_unknown_layouts() {
+    let mut table = toml::Table::try_from(AppConfig::default_for_platform()).unwrap();
+    let server = table["server"].as_table_mut().unwrap();
+
+    server.remove("root_container");
+    let config: AppConfig = toml::from_str(&table.to_string()).unwrap();
+    assert_eq!(config.server.root_container, RootContainer::Standard);
+
+    let server = table["server"].as_table_mut().unwrap();
+    server.insert("root_container".into(), "folders".into());
+    let config: AppConfig = toml::from_str(&table.to_string()).unwrap();
+    assert_eq!(config.server.root_container, RootContainer::Folders);
+
+    let server = table["server"].as_table_mut().unwrap();
+    server.insert("root_container".into(), "B".into());
+    assert!(toml::from_str::<AppConfig>(&table.to_string()).is_err());
+
+    for layout in [RootContainer::Standard, RootContainer::Folders] {
+        assert_eq!(RootContainer::parse(layout.as_str()), Some(layout));
+    }
+    assert_eq!(
+        RootContainer::parse(" Folders "),
+        Some(RootContainer::Folders)
+    );
+    assert_eq!(RootContainer::parse("B"), None);
+}
