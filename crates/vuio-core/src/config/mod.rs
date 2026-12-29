@@ -20,8 +20,9 @@ use model::{
 };
 pub use model::{
     AppConfig, ConfigOverrides, DatabaseConfig, ManagementConfig, McpConfig, MediaConfig,
-    MediaInfoConfig, MonitoredDirectoryConfig, NetworkConfig, NetworkInterfaceConfig, ServerConfig,
-    TranscodeAudioFormat, TranscodeConfig, TranscodeMode, ValidationMode, WebUiConfig,
+    MediaInfoConfig, MonitoredDirectoryConfig, NetworkConfig, NetworkInterfaceConfig,
+    RootContainer, ServerConfig, TranscodeAudioFormat, TranscodeConfig, TranscodeMode,
+    ValidationMode, WebUiConfig,
 };
 
 use crate::platform::config::PlatformConfig;

@@ -19,6 +19,11 @@ uuid = "129c3ee9-4fd2-45ea-9f11-7a15e6d831ef"
 # Address written into the media URLs handed to clients. Detected when omitted;
 # usually only needed in Docker, where the container cannot see its host address.
 # ip = "192.168.1.126"
+# What a TV or player shows when it opens the server. "standard": Video, Music,
+# Pictures and Radio. "folders": the [[media.directories]] below as folders, every
+# kind of media together (MiniDLNA's root_container=B); with one directory, its
+# contents. The folders layout has no Radio.
+# root_container = "standard"
 
 [network]
 interface_selection = "Auto"  # "Auto", "All", or a specific interface name

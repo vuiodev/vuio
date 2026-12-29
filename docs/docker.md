@@ -124,6 +124,7 @@ A container is configured via environment variables. In Docker environments, the
 | `VUIO_INTERFACE` | `0.0.0.0` | IP address the HTTP server binds |
 | `VUIO_SERVER_NAME` | `VuIO` | DLNA & AirPlay server friendly name |
 | `VUIO_UUID` | random | Device UUID (set a fixed UUID for persistence across restarts) |
+| `VUIO_ROOT_CONTAINER` | `standard` | What clients see at the root: `standard` (Video, Music, Pictures, Radio) or `folders` (the media directories themselves) |
 | `VUIO_MEDIA_DIRS` | `/media` | Comma-separated list of media directories to scan |
 | `VUIO_SUPPORTED_EXTENSIONS` | Built-in media formats | Comma-separated global list of file extensions to scan (for example `mp4,mkv,flac`; leading dots are optional) |
 | `VUIO_SCAN_ON_STARTUP` | `true` | Automatically scan media directories on container startup |

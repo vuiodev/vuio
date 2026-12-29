@@ -178,6 +178,22 @@ const SERVER_FIELDS: &[FieldSpec] = &[
         ),
         "Usually only needed in Docker, where the container cannot see its host address.",
     ),
+    noted(
+        optional(
+            "server.root_container",
+            "Root layout",
+            FieldKind::Enum {
+                options: &["standard", "folders"],
+                free_form: false,
+            },
+            Impact::Live,
+            "What a TV or player shows when it opens the server: Video, Music, Pictures and \
+             Radio (standard), or the library folders themselves, every kind of media together \
+             (folders).",
+        ),
+        "With one library, folders shows its contents straight away. Radio stations are not \
+         files in a folder, so the folders layout has no way to reach them.",
+    ),
 ];
 
 const NETWORK_FIELDS: &[FieldSpec] = &[

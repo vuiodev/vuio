@@ -10,6 +10,11 @@ interface = "0.0.0.0"
 name = "VuIO Server"
 uuid = "00000000-0000-0000-0000-000000000000"
 ip = ""
+# What a DLNA client shows when it opens the server.
+#   standard  Video, Music, Pictures and Radio
+#   folders   the media directories below, as folders, holding every kind of
+#             media; with one directory, its contents. No Radio in this layout
+root_container = "standard"
 
 # Network configuration
 # SSDP is used for DLNA device discovery

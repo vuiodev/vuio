@@ -510,6 +510,46 @@ pub struct ServerConfig {
     #[serde(default = "default_uuid")]
     pub uuid: String,
     pub ip: Option<String>,
+    /// What a DLNA client sees when it opens the server (ObjectID `0`).
+    #[serde(default)]
+    pub root_container: RootContainer,
+}
+
+/// The layout of the ContentDirectory root, the first screen a client shows.
+///
+/// Defaulted, so a config file written before this existed keeps the layout it
+/// had then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RootContainer {
+    /// Video, Music, Pictures and Radio, each filtered to its own kind of media.
+    #[default]
+    Standard,
+    /// The configured libraries themselves, unfiltered: one folder per library,
+    /// or with a single library its contents. MiniDLNA's `root_container=B`.
+    ///
+    /// Radio stations are not files in a folder, so nothing in this layout
+    /// reaches them.
+    Folders,
+}
+
+impl RootContainer {
+    /// Parse an environment-variable value, case- and space-insensitively.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "standard" => Some(Self::Standard),
+            "folders" => Some(Self::Folders),
+            _ => None,
+        }
+    }
+
+    /// The value as it is written in a config file.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Folders => "folders",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

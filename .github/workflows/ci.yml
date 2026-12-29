@@ -987,7 +987,7 @@ jobs:
             echo "TAG=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
           fi
 
-      # 0.0.52 is what the Helm chart's appVersion asks for; v0.0.52 is the
+      # 0.0.55 is what the Helm chart's appVersion asks for; v0.0.55 is the
       # spelling of the git tag and of every image published before it.
       - name: Docker meta
         if: env.PUBLISH == 'true'

@@ -37,11 +37,16 @@ pub(super) async fn resolve_container_metadata<D: DatabaseManager + 'static>(
     use crate::web::xml::container_class::STORAGE_FOLDER;
 
     if object_id == "0" {
+        let child_count = if folders_at_root(state) {
+            count_media_folder_children(state, "", "").await
+        } else {
+            4 // Video, Music, Pictures, Radio
+        };
         return (
             "-1".to_string(),
             state.current_config().server.name.clone(),
             STORAGE_FOLDER,
-            4, // Video, Music, Pictures, Radio
+            child_count,
         );
     }
 
@@ -75,6 +80,15 @@ pub(super) async fn resolve_container_metadata<D: DatabaseManager + 'static>(
     // Folder titles come from the id, whose names are encoded and whose
     // leading `d<n>` names a library rather than a folder.
     let libraries = state.media_directories.read().await.clone();
+
+    // A folder under the folders layout's root, counted unfiltered, as its
+    // listing is.
+    if let Some(path) = root_folder_path(object_id) {
+        let count = count_media_folder_children(state, "", path).await;
+        let parent = object_id.rsplit_once('/').map_or("0", |(parent, _)| parent);
+        let title = folder_title(&libraries, path).unwrap_or_else(|| object_id.to_string());
+        return (parent.to_string(), title, STORAGE_FOLDER, count.max(1));
+    }
 
     // Music containers describe themselves, so their title, parent and class
     // come from the same place the browse response builds them from. Samsung
