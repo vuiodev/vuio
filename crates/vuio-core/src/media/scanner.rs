@@ -1,5 +1,7 @@
 use super::policy::TraversalReport;
 use super::*;
+use crate::platform::filesystem::index_form;
+use std::borrow::Cow;
 
 /// Media scanner that uses the file system manager and database for efficient scanning.
 pub struct MediaScanner<D: DatabaseManager = ActiveDatabase> {
@@ -109,17 +111,26 @@ impl<'a> IndexedTree<'a> {
         self.files.extend(files);
     }
 
-    fn key<'p>(&self, path: &'p Path) -> &'p Path {
-        path.strip_prefix(self.root).unwrap_or(path)
+    /// The key `path` is filed under. The walk yields the case on disk, which on
+    /// Windows is not the case the index holds, so it is converted first.
+    fn key<'p>(&self, path: &'p Path) -> Cow<'p, Path> {
+        match index_form(path) {
+            Cow::Borrowed(path) => Cow::Borrowed(path.strip_prefix(self.root).unwrap_or(path)),
+            Cow::Owned(path) => Cow::Owned(
+                path.strip_prefix(self.root)
+                    .map(Path::to_path_buf)
+                    .unwrap_or(path),
+            ),
+        }
     }
 
     fn get(&self, path: &Path) -> Option<&IndexedFile> {
-        self.files.get(self.key(path))
+        self.files.get(&*self.key(path))
     }
 
     fn get_mut(&mut self, path: &Path) -> Option<&mut IndexedFile> {
         let key = self.key(path);
-        self.files.get_mut(key)
+        self.files.get_mut(&*key)
     }
 
     fn len(&self) -> usize {
@@ -730,10 +741,14 @@ impl<D: DatabaseManager> MediaScanner<D> {
         // outside uncertain prefixes, and keep at most one batch of absolute
         // paths: removing a large subtree must not duplicate the scan's index.
         if traversal.root_complete {
+            let uncertain_prefixes: Vec<Cow<'_, Path>> = traversal
+                .uncertain_prefixes
+                .iter()
+                .map(|prefix| index_form(prefix))
+                .collect();
             let mut files_to_remove = Vec::new();
             for path in indexed.unseen().filter(|path| {
-                !traversal
-                    .uncertain_prefixes
+                !uncertain_prefixes
                     .iter()
                     .any(|prefix| path.starts_with(prefix))
             }) {

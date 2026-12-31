@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 pub trait PathNormalizer: Send + Sync {
     /// Convert any path to canonical database format (lowercase, absolute paths with forward slashes)
@@ -26,6 +27,36 @@ pub enum PathNormalizationError {
     PathTooLong { path: String },
 }
 
+/// The form `path` has in the index, for comparing a path from the filesystem
+/// with a stored one.
+///
+/// Windows records are stored lowercased with forward slashes, while a directory
+/// walk or a playlist yields the case on disk, so the two never match as they are.
+/// Elsewhere the path is stored as the walk produced it, and is returned borrowed.
+/// Purely lexical: it never touches the filesystem, so it is cheap enough to call
+/// for every file of a scan.
+pub(crate) fn index_form(path: &Path) -> Cow<'_, Path> {
+    #[cfg(target_os = "windows")]
+    if let Ok(canonical) = WindowsPathNormalizer::new().to_canonical(path) {
+        return Cow::Owned(PathBuf::from(canonical));
+    }
+    Cow::Borrowed(path)
+}
+
+/// Drop the `\\?\` that `std::fs::canonicalize` puts in front of every path on
+/// Windows: `\\?\C:\Media` is `C:\Media`, and `\\?\UNC\server\share` is
+/// `\\server\share`. Other verbatim paths, such as `\\?\Volume{…}`, have no plain
+/// equivalent and are returned as they are.
+fn strip_verbatim_prefix(path: &str) -> Cow<'_, str> {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return Cow::Owned(format!(r"\\{share}"));
+    }
+    match path.strip_prefix(r"\\?\") {
+        Some(plain) if plain.as_bytes().get(1) == Some(&b':') => Cow::Borrowed(plain),
+        _ => Cow::Borrowed(path),
+    }
+}
+
 /// Windows-specific path normalizer implementation
 pub struct WindowsPathNormalizer;
 
@@ -37,6 +68,7 @@ impl WindowsPathNormalizer {
     /// Convert Windows path to canonical format (lowercase, forward slashes)
     fn normalize_to_canonical(&self, path: &Path) -> Result<String, PathNormalizationError> {
         let path_str = path.to_string_lossy();
+        let path_str = strip_verbatim_prefix(&path_str);
 
         // Validate path length
         if path_str.len() > 4096 {

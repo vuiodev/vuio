@@ -405,11 +405,14 @@ jobs:
         env:
           RUSTC_WRAPPER: ${{ runner.os != 'Windows' && 'sccache' || '' }}
         run: cargo test --target ${{ matrix.target }}
-      - name: Test reusable SSDP binding on Windows
+      - name: Test SSDP binding and path matching on Windows
         if: matrix.mode == 'windows-socket-test'
         env:
           RUSTC_WRAPPER: ${{ runner.os != 'Windows' && 'sccache' || '' }}
-        run: cargo test -p vuio-core reusable_ssdp_sockets_can_bind_in_either_startup_order --lib --target ${{ matrix.target }}
+        run: |
+          cargo test -p vuio-core --lib --target ${{ matrix.target }} -- reusable_ssdp_sockets_can_bind_in_either_startup_order recursive_rescan_recognizes_names_with_capitals playlist_import_finds_names_with_capitals
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p vuio-core --test path_normalization_integration_tests --target ${{ matrix.target }}
       - name: Fast PR compile check for non-native target
         if: matrix.mode != 'native-test' && matrix.mode != 'freebsd-vm' && github.event_name == 'pull_request'
         env:

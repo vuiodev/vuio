@@ -91,7 +91,7 @@ mod path_normalization_integration_tests {
         let normalizer = WindowsPathNormalizer::new();
 
         let extended_test_cases = vec![
-            // Extended-length paths - current implementation may not handle these specially
+            // Extended-length paths, as std::fs::canonicalize returns them on Windows
             (r"\\?\C:\Users\Media", "c:/users/media"),
             (r"\\?\c:\users\media", "c:/users/media"),
             (
@@ -103,30 +103,19 @@ mod path_normalization_integration_tests {
             (r"\\?\UNC\server\share\media", "//server/share/media"),
         ];
 
-        for (input, _expected) in extended_test_cases {
-            let result = normalizer.to_canonical(Path::new(input));
-
-            // Current implementation may not handle extended-length paths specially
-            // This test documents the expected behavior for future implementation
-            match result {
-                Ok(canonical) => {
-                    println!(
-                        "Extended-length path normalized: {} -> {}",
-                        input, canonical
-                    );
-                    // If normalization succeeds, verify it produces reasonable output
-                    assert!(!canonical.is_empty());
-                    // Note: May not match expected exactly if extended-length handling isn't implemented
-                }
-                Err(e) => {
-                    println!(
-                        "Extended-length path normalization failed (may be expected): {} -> {:?}",
-                        input, e
-                    );
-                    // This is acceptable if extended-length path support isn't implemented yet
-                }
-            }
+        for (input, expected) in extended_test_cases {
+            assert_eq!(
+                normalizer.to_canonical(Path::new(input)).as_deref(),
+                Ok(expected),
+                "Extended-length path normalization mismatch for: {}",
+                input
+            );
         }
+
+        // A volume path has no drive-letter form to fall back to.
+        assert!(normalizer
+            .to_canonical(Path::new(r"\\?\Volume{0}\Media"))
+            .is_err());
     }
 
     /// Test Unicode character handling in paths
@@ -386,14 +375,16 @@ mod filesystem_integration_tests {
     #[tokio::test]
     async fn test_symbolic_link_resolution() {
         let temp_dir = TempDir::new().unwrap();
+        // Links resolve to the long name, and the temp directory may be an 8.3 one.
+        let temp_path = fs::canonicalize(temp_dir.path()).unwrap();
         let fs_manager = create_platform_filesystem_manager();
 
         // Create original file
-        let original_file = temp_dir.path().join("original_video.mp4");
+        let original_file = temp_path.join("original_video.mp4");
         fs::write(&original_file, b"test video content").unwrap();
 
         // Create symbolic link (platform-specific)
-        let symlink_file = temp_dir.path().join("symlink_video.mp4");
+        let symlink_file = temp_path.join("symlink_video.mp4");
 
         #[cfg(target_os = "windows")]
         {
@@ -401,7 +392,7 @@ mod filesystem_integration_tests {
             use std::os::windows::fs;
 
             // Try junction first (doesn't require admin privileges)
-            let junction_dir = temp_dir.path().join("junction_dir");
+            let junction_dir = temp_path.join("junction_dir");
             let junction_result = fs::symlink_dir(original_file.parent().unwrap(), &junction_dir);
 
             if junction_result.is_ok() {
@@ -456,10 +447,12 @@ mod filesystem_integration_tests {
     #[tokio::test]
     async fn test_windows_junction_points() {
         let temp_dir = TempDir::new().unwrap();
+        // Links resolve to the long name, and the temp directory may be an 8.3 one.
+        let temp_path = fs::canonicalize(temp_dir.path()).unwrap();
         let fs_manager = create_platform_filesystem_manager();
 
         // Create source directory with media files
-        let source_dir = temp_dir.path().join("source_media");
+        let source_dir = temp_path.join("source_media");
         std::fs::create_dir(&source_dir).unwrap();
 
         let media_files = vec![
@@ -474,7 +467,7 @@ mod filesystem_integration_tests {
 
         // Try to create junction point
         use std::os::windows::fs as windows_fs;
-        let junction_dir = temp_dir.path().join("junction_media");
+        let junction_dir = temp_path.join("junction_media");
         let junction_result = windows_fs::symlink_dir(&source_dir, &junction_dir);
 
         match junction_result {
