@@ -108,6 +108,7 @@ impl CastProvider for ChromecastProvider {
                     .get_property_val_str("md")
                     .unwrap_or("Google Cast")
                     .to_string(),
+                manufacturer: String::new(),
                 protocol: RendererProtocol::Chromecast,
                 pairing: super::PairingStatus::NotRequired,
                 capabilities: RendererCapabilities {

@@ -1687,6 +1687,7 @@ impl CastProvider for AirplayProvider {
                     .get_property_val_str("model")
                     .unwrap_or("AirPlay")
                     .to_string(),
+                manufacturer: String::new(),
                 protocol: RendererProtocol::Airplay,
                 pairing,
                 capabilities: RendererCapabilities {
@@ -2252,6 +2253,7 @@ mod tests {
             control_url: format!("airplay://{address}"),
             location_url: format!("airplay://{address}"),
             model_name: "AppleTV".to_string(),
+            manufacturer: String::new(),
             protocol: RendererProtocol::Airplay,
             pairing: PairingStatus::NotRequired,
             capabilities: RendererCapabilities {

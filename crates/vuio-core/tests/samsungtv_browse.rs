@@ -273,7 +273,8 @@ async fn seed_samsung_tv_async(state: &AppState) {
             friendly_name: "[TV] Samsung 7 Series (49)".to_string(),
             control_url: control_url.clone(),
             location_url: location_url.clone(),
-            model_name: String::new(),
+            model_name: "UE49KS7000".to_string(),
+            manufacturer: "Samsung Electronics".to_string(),
             protocol: RendererProtocol::Dlna,
             pairing: PairingStatus::NotRequired,
             capabilities: RendererCapabilities {

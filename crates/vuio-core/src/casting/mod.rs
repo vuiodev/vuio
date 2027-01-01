@@ -56,6 +56,12 @@ pub struct RendererDevice {
     pub control_url: String,
     pub location_url: String,
     pub model_name: String,
+    /// The maker the device's own description names, when its protocol states
+    /// one. Not part of the public renderer listing: it is evidence for client
+    /// recognition (a television that sends no User-Agent still says what it
+    /// is here), not something a caller of the casting API picks by.
+    #[serde(skip)]
+    pub manufacturer: String,
     pub protocol: RendererProtocol,
     pub pairing: PairingStatus,
     pub capabilities: RendererCapabilities,

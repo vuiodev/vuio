@@ -20,19 +20,33 @@ fn contains_word(text: &str, word: &str) -> bool {
         .any(|token| token == word)
 }
 
+/// Whether a Samsung model number names the Q range: `QN…` and `QE…`/`QA…`
+/// for the regional QLED lines, or a bare `Q` followed by the series digit.
+/// Checked on the model alone because a television whose network name was
+/// changed has a friendly name with nothing in it.
+fn is_samsung_q_model(model: &str) -> bool {
+    model.starts_with("qn")
+        || model.starts_with("qe")
+        || model.starts_with("qa")
+        || matches!(model.as_bytes(), [b'q', next, ..] if next.is_ascii_digit())
+}
+
 impl DlnaClientProfile {
-    /// The profile a discovered renderer belongs to, from the friendly name
-    /// and model name its UPnP description advertises.
+    /// The profile a discovered renderer belongs to, from what its UPnP
+    /// description says about it: friendly name, model name and manufacturer.
     ///
     /// This is the fallback for renderers whose HTTP requests carry no usable
     /// `User-Agent` — a Samsung set, for instance, sends an empty one with its
     /// media requests, so header detection alone can only call it `Standard`
     /// and withhold the Samsung subtitle advertisement it would have acted on.
-    /// SSDP discovery already knows such a set by name at its address, which
-    /// is what this reads. `None` means the name says nothing recognisable,
-    /// and the caller keeps whatever the headers said.
-    pub fn from_discovered_name(friendly_name: &str, model_name: &str) -> Option<Self> {
-        let text = format!("{friendly_name} {model_name}").to_lowercase();
+    /// SSDP discovery already has the device description at its address, which
+    /// is what this reads. The manufacturer is consulted alongside the names
+    /// because the friendly name is the operator's to change: a renamed
+    /// Samsung still reports `Samsung Electronics` as its maker.
+    /// `None` means the description says nothing recognisable, and the caller
+    /// keeps whatever the headers said.
+    pub fn from_renderer(friendly_name: &str, model_name: &str, manufacturer: &str) -> Option<Self> {
+        let text = format!("{friendly_name} {model_name} {manufacturer}").to_lowercase();
         if text.contains("xbox") {
             Some(Self::Xbox)
         } else if text.contains("playstation") {
@@ -41,9 +55,11 @@ impl DlnaClientProfile {
             // The Q range is the only distinction the two Samsung profiles
             // draw, and it is the bookmark unit; a plain set must not be
             // rounded up to it on a vague resemblance.
+            let model = model_name.trim().to_ascii_lowercase();
             if text.contains("samsung q")
                 || text.contains("series q")
                 || text.contains("qled")
+                || is_samsung_q_model(&model)
             {
                 Some(Self::SamsungTvQ)
             } else {
@@ -58,9 +74,10 @@ impl DlnaClientProfile {
             Some(Self::LgTv)
         } else if text.contains("panasonic") || text.contains("viera") {
             Some(Self::PanasonicTv)
-        } else if text.contains("blu-ray")
+        } else if contains_word(&text, "bdp")
+            || contains_word(&text, "ubp")
+            || text.contains("blu-ray")
             || text.contains("bluray")
-            || contains_word(&text, "bdp")
         {
             Some(Self::SonyBdp)
         } else if text.contains("bravia") || text.contains("sony") {
@@ -246,36 +263,63 @@ mod tests {
     }
 
     #[test]
-    fn discovered_names_map_to_their_profiles() {
+    fn discovered_descriptions_map_to_their_profiles() {
         // The set from issue #79: it discovers as this renderer, at the
         // address its requests come from, with an empty User-Agent.
         assert_eq!(
-            DlnaClientProfile::from_discovered_name("[TV] Samsung 7 Series (49)", ""),
+            DlnaClientProfile::from_renderer(
+                "[TV] Samsung 7 Series (49)",
+                "UE49KS7000",
+                "Samsung Electronics"
+            ),
             Some(DlnaClientProfile::SamsungTv)
         );
         assert_eq!(
-            DlnaClientProfile::from_discovered_name("[TV] Samsung Q7 Series (49)", ""),
+            DlnaClientProfile::from_renderer(
+                "[TV] Samsung Q7 Series (49)",
+                "QN55Q7CN",
+                "Samsung Electronics"
+            ),
             Some(DlnaClientProfile::SamsungTvQ)
         );
         assert_eq!(
-            DlnaClientProfile::from_discovered_name("[TV] Samsung QLED 4K", "QN90A"),
+            DlnaClientProfile::from_renderer("[TV] Samsung QLED 4K", "QN90A", ""),
+            Some(DlnaClientProfile::SamsungTvQ)
+        );
+        // A set whose network name the owner changed: the friendly name says
+        // nothing, the manufacturer still does.
+        assert_eq!(
+            DlnaClientProfile::from_renderer("Living Room", "UE40D7000", "Samsung Electronics"),
+            Some(DlnaClientProfile::SamsungTv)
+        );
+        // Likewise a renamed QLED with no "Q" series name to read.
+        assert_eq!(
+            DlnaClientProfile::from_renderer("Bedroom", "QN90A", "Samsung Electronics"),
             Some(DlnaClientProfile::SamsungTvQ)
         );
         assert_eq!(
-            DlnaClientProfile::from_discovered_name("Living Room TV", "UE40D7000"),
+            DlnaClientProfile::from_renderer("Living Room TV", "UE40D7000", ""),
             None,
             "a bare model number with no maker says nothing"
         );
         assert_eq!(
-            DlnaClientProfile::from_discovered_name("[TV] LG webOS TV", ""),
+            DlnaClientProfile::from_renderer("[TV] LG webOS TV", "", "LG Electronics"),
             Some(DlnaClientProfile::LgTv)
         );
         assert_eq!(
-            DlnaClientProfile::from_discovered_name("Sony BRAVIA", ""),
+            DlnaClientProfile::from_renderer("Living Room", "OLED55C1", "LG Electronics"),
+            Some(DlnaClientProfile::LgTv)
+        );
+        assert_eq!(
+            DlnaClientProfile::from_renderer("Sony BRAVIA", "KD-55XH9505", "Sony Corporation"),
             Some(DlnaClientProfile::SonyBravia)
         );
         assert_eq!(
-            DlnaClientProfile::from_discovered_name("Some Speaker", "SomeModel"),
+            DlnaClientProfile::from_renderer("Sony UHD Player", "UBP-X700", "Sony Corporation"),
+            Some(DlnaClientProfile::SonyBdp)
+        );
+        assert_eq!(
+            DlnaClientProfile::from_renderer("Some Speaker", "SomeModel", ""),
             None
         );
     }
