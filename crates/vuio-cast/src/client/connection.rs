@@ -38,17 +38,21 @@ pub async fn connect(host: &str, port: u16, verify_tls: bool) -> Result<TlsStrea
 
     let tcp = TcpStream::connect(&addr).await.map_err(Error::Connect)?;
 
+    let builder = ClientConfig::builder_with_provider(Arc::new(crypto_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| Error::Tls(format!("{e}")))?;
+
     let config = if verify_tls {
         let mut root_store = rustls::RootCertStore::empty();
         let certs_result = rustls_native_certs::load_native_certs();
         for cert in certs_result.certs {
             let _ = root_store.add(cert);
         }
-        ClientConfig::builder()
+        builder
             .with_root_certificates(root_store)
             .with_no_client_auth()
     } else {
-        ClientConfig::builder()
+        builder
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(NoCertVerification))
             .with_no_client_auth()
