@@ -37,6 +37,10 @@ pub enum DlnaClientProfile {
     /// A recognised television with no brand-specific quirk: offered the
     /// sidecar subtitle as an ordinary `text/srt` `<res>`.
     GenericTv,
+    /// VLC, desktop or mobile: browses UPnP through libupnp, whose default
+    /// User-Agent is all it states while browsing, and loads a `text/srt`
+    /// `<res>` from the item's DIDL as its subtitle slave.
+    Vlc,
     /// Anything not recognised, or with nothing to adjust.
     Standard,
 }
@@ -70,7 +74,7 @@ impl DlnaClientProfile {
     /// Whether the sidecar subtitle is advertised as its own
     /// `http-get:*:text/srt:*` `<res>`.
     pub fn offers_srt_resource(&self) -> bool {
-        matches!(self, Self::LgTv | Self::GenericTv)
+        matches!(self, Self::LgTv | Self::GenericTv | Self::Vlc)
     }
 
     /// Whether a trailing `.` is appended to the title when a subtitle exists.
@@ -168,6 +172,7 @@ mod tests {
 
         assert!(DlnaClientProfile::LgTv.offers_srt_resource());
         assert!(DlnaClientProfile::GenericTv.offers_srt_resource());
+        assert!(DlnaClientProfile::Vlc.offers_srt_resource());
         assert!(!DlnaClientProfile::SamsungTv.offers_srt_resource());
 
         assert!(DlnaClientProfile::LgTv.appends_dot_to_subtitled_title());

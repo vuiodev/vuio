@@ -660,12 +660,23 @@ fn recognize_user_agent(text: &str) -> RecognizedClient {
     if let Some(brand) = brand_from_text(text) {
         return classify(brand, text, "");
     }
+    // VLC's UPnP browser sends libupnp's default User-Agent, which is the
+    // only way it identifies itself when browsing. Its media requests and
+    // mobile builds use the VLC/LibVLC User-Agent themselves.
+    if text.contains("portable sdk for upnp devices")
+        || text.contains("libvlc")
+        || text.contains("vlc/")
+    {
+        return RecognizedClient::new(
+            Brand::Unknown,
+            DeviceKind::Computer,
+            DlnaClientProfile::Vlc,
+        );
+    }
     if text.contains("windows nt")
         || text.contains("macintosh")
         || text.contains("iphone")
         || text.contains("ipad")
-        || text.contains("libvlc")
-        || text.contains("vlc/")
         || text.contains("kodi/")
     {
         return RecognizedClient::new(
@@ -1000,7 +1011,16 @@ mod tests {
 
         let vlc = recognize_headers(&headers("VLC/3.0.21 LibVLC/3.0.21", "", ""));
         assert_eq!(vlc.kind, DeviceKind::Computer);
-        assert_eq!(vlc.profile, DlnaClientProfile::Standard);
+        assert_eq!(vlc.profile, DlnaClientProfile::Vlc);
+
+        // What VLC's UPnP browser actually sends while browsing.
+        let vlc_upnp = recognize_headers(&headers(
+            "Darwin/27.3.0, UPnP/1.0, Portable SDK for UPnP devices/1.14.13",
+            "",
+            "",
+        ));
+        assert_eq!(vlc_upnp.kind, DeviceKind::Computer);
+        assert_eq!(vlc_upnp.profile, DlnaClientProfile::Vlc);
 
         assert_eq!(
             recognize_headers(&headers("UPnP/1.0 DLNADOC/1.50", "", "")),
