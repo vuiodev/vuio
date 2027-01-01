@@ -578,15 +578,15 @@ fn classify(brand: Brand, text: &str, model_name: &str) -> RecognizedClient {
 // ---------------------------------------------------------------------------
 
 fn recognize_sony_headers(headers: &ClientHeaders<'_>) -> Option<RecognizedClient> {
-    let combined = format!(
-        "{} {}",
-        headers.x_av_client_info.trim(),
-        headers.x_av_physical_unit_info.trim()
-    );
-    if combined.trim().is_empty() {
-        return None;
-    }
-    let text = lower(&combined);
+    let client_info = headers.x_av_client_info.trim();
+    let unit_info = headers.x_av_physical_unit_info.trim();
+    // Most requests carry neither: return before allocating anything.
+    let text = match (client_info.is_empty(), unit_info.is_empty()) {
+        (true, true) => return None,
+        (true, false) => lower(unit_info),
+        (false, true) => lower(client_info),
+        (false, false) => lower(&format!("{client_info} {unit_info}")),
+    };
     if is_playstation(&text) {
         return Some(RecognizedClient::new(
             Brand::Sony,

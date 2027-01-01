@@ -199,29 +199,13 @@ pub async fn serve_media<D: DatabaseManager>(
             "DLNA.ORG_OP=11;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000",
         );
 
-    // CaptionInfo.sec injection for Samsung TVs (and Philips sets, which use
-    // the same mechanism) when subtitles exist. Either the set asks for it
-    // with `getCaptionInfo.sec: 1`, or it is a known set — by its headers, or
-    // by the address discovery found it at — in which case the header is
-    // sent unasked: a set that was never told about the subtitle in the DIDL
-    // may never think to ask, and the header is ignored by anything that does
-    // not read it.
-    let caption_requested = headers
-        .get("getcaptioninfo.sec")
-        .and_then(|h| h.to_str().ok())
-        == Some("1");
-    if (caption_requested || client_profile.uses_caption_info())
-        && file_info.subtitle_available
-    {
-        let srt_url = format!(
-            "{}/media/{}/subtitle",
-            state.advertised_http_origin(),
-            file_id,
-        );
-        debug!(
-            "Injecting Samsung subtitle header CaptionInfo.sec: {}",
-            srt_url
-        );
+    if let Some(srt_url) = caption_info_url(
+        &state,
+        &headers,
+        client_profile,
+        file_id,
+        file_info.subtitle_available,
+    ) {
         response_builder = response_builder.header("CaptionInfo.sec", srt_url);
     }
 
@@ -371,6 +355,44 @@ pub(crate) fn parse_range_header(range_str: &str, file_size: u64) -> Result<(u64
     } else {
         Err(AppError::InvalidRange)
     }
+}
+
+/// The subtitle URL for a `CaptionInfo.sec` response header, when this client
+/// should be given one.
+///
+/// Samsung and Philips televisions read this header. A set that asks for it
+/// with `getCaptionInfo.sec: 1` gets it whatever its profile says; a
+/// recognised Samsung/Philips set gets it unasked, because a set that was
+/// never told about the subtitle in the DIDL may never think to ask, and the
+/// header is ignored by anything that does not read it.
+///
+/// Used by every video response a television might play — the direct
+/// `/media/{id}` stream as well as the transcoded alternatives — so the
+/// handshake works wherever the DIDL pointed the set.
+pub(crate) fn caption_info_url<D: DatabaseManager>(
+    state: &AppState<D>,
+    headers: &HeaderMap,
+    profile: crate::web::client::DlnaClientProfile,
+    file_id: i64,
+    subtitle_available: bool,
+) -> Option<String> {
+    if !subtitle_available {
+        return None;
+    }
+    let caption_requested = headers
+        .get("getcaptioninfo.sec")
+        .and_then(|value| value.to_str().ok())
+        == Some("1");
+    if !caption_requested && !profile.uses_caption_info() {
+        return None;
+    }
+    let srt_url = format!(
+        "{}/media/{}/subtitle",
+        state.advertised_http_origin(),
+        file_id
+    );
+    debug!("Injecting subtitle header CaptionInfo.sec: {}", srt_url);
+    Some(srt_url)
 }
 
 /// Largest sidecar subtitle the WebVTT converter will pull into memory. Real subtitle

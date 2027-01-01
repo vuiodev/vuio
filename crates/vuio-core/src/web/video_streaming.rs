@@ -40,7 +40,7 @@
 
 use axum::{
     body::Body,
-    extract::{Path, Query, State},
+    extract::{ConnectInfo, Extension, Path, Query, State},
     http::{header, HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -52,7 +52,7 @@ use crate::media::remux::{
 use crate::media::transcode::ProgressiveStream;
 use crate::{database::DatabaseManager, error::AppError, state::AppState};
 
-use super::streaming::media_id_from_path_segment;
+use super::streaming::{caption_info_url, media_id_from_path_segment};
 
 /// How many fragments may sit between the muxer and the socket.
 ///
@@ -82,17 +82,22 @@ pub struct VideoQuery {
 /// `GET`/`HEAD /media/{id}/transcode/video.mp4`.
 pub async fn serve_transcoded_video<D: DatabaseManager>(
     State(state): State<AppState<D>>,
+    peer: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
     Path(id): Path<String>,
     method: Method,
     Query(query): Query<VideoQuery>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    crate::web::client::log_renderer_request(
+    let client_profile = state
+        .dlna_client_profile(&headers, peer.as_ref().map(|peer| peer.ip()))
+        .await;
+    crate::web::client::log_renderer_request_with_profile(
         &format!("/media/{id}/transcode/video.mp4"),
         &method,
         &headers,
+        client_profile,
     );
-    let (path, size, filename, info) = resolve(&state, &id).await?;
+    let (file_id, path, size, filename, info, subtitle_available) = resolve(&state, &id).await?;
     let video = browser_video_track(&info.tracks)
         .ok_or(AppError::NotFound)?
         .clone();
@@ -186,6 +191,11 @@ pub async fn serve_transcoded_video<D: DatabaseManager>(
         // nothing and refuses to seek at all. The body is made to be exactly
         // this long — see `fmp4_body`.
         .header(header::CONTENT_LENGTH, promised - first_byte);
+    if let Some(srt_url) =
+        caption_info_url(&state, &headers, client_profile, file_id, subtitle_available)
+    {
+        response = response.header("CaptionInfo.sec", srt_url);
+    }
     if let Some(duration) = duration {
         response = response.header("X-Content-Duration", format!("{duration:.3}"));
         // The range actually being answered, which DLNA asks for in reply to a
@@ -317,7 +327,7 @@ fn free_box(remaining: u64) -> Vec<u8> {
 async fn resolve<D: DatabaseManager>(
     state: &AppState<D>,
     id: &str,
-) -> Result<(std::path::PathBuf, u64, String, FileInfo), AppError> {
+) -> Result<(i64, std::path::PathBuf, u64, String, FileInfo, bool), AppError> {
     let Some(file_id) = media_id_from_path_segment(id) else {
         return Err(AppError::NotFound);
     };
@@ -334,7 +344,14 @@ async fn resolve<D: DatabaseManager>(
         debug!("cannot inspect {} for remuxing: {error}", file.filename);
         AppError::NotFound
     })?;
-    Ok((file.path, file.size, file.filename, info))
+    Ok((
+        file_id,
+        file.path,
+        file.size,
+        file.filename,
+        info,
+        file.subtitle_available,
+    ))
 }
 
 /// Which of a film's soundtracks to carry, and in what order.
