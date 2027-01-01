@@ -22,10 +22,6 @@ And Less then 100Mb for 100000 objects.
   <img src="screen/vuio3.jpg" alt="VuIO Web UI & Media Player" width="100%">
 </p>
 
-<p align="center">
-  <img src="screen/vuio4.jpg" alt="VuIO Web UI & Media Player" width="100%">
-</p>
-
 ---
 
 ## Features
@@ -87,19 +83,19 @@ Explore the detailed documentation guides for full installation, configuration, 
 
 | Guide | Description |
 |---|---|
-| 📖 **[Installation Guide](docs/install.md)** | Complete installation instructions for Linux (APT, DNF, APK, Pacman, static binaries), macOS, Windows, Docker, Kubernetes, FreeBSD, and Systemd. |
-| 🖥️ **Dashboard** | Built-in dashboard (`:8080`), media players, casting controls, and in-browser settings admin. |
-| ⚙️ **[Configuration Guide](docs/configuration.md)** | Full TOML configuration reference (`config.toml`), live hot-reload vs restart behavior, and metadata provider API keys. |
-| 🐳 **[Docker Deployment](docs/docker.md)** | Docker Compose setups, single/multi/NFS volume mounting, network modes, and full environment variables table. |
-| ☸️ **[Kubernetes & Helm](docs/kubernetes.md)** | Helm 3 chart deployment, host networking for SSDP multicast discovery, and persistent storage. |
-| 🤖 **[AI Agent & MCP Integration](docs/mcp.md)** | Model Context Protocol setup, Claude integration (plugin, stdio, Desktop), and full tools reference catalog. |
-| 🔒 **[Security & Authentication](docs/security.md)** | Administrative authentication, secure sign-in tokens, session lifetimes, and CIDR network restriction filters. |
-| 📊 **[Monitoring & Observability](docs/monitoring.md)** | High-availability probes (`/healthz`, `/readyz`), Prometheus metrics (`/metrics`), JSON telemetry, and DLNA browse caching. |
-| 📝 **[Logging & Diagnostics](docs/logging.md)** | Rolling background log files, `--debug` console tracing, custom log destinations, and log streaming endpoint (`/logs`). |
-| 🎵 **[Audio & Media Features](docs/audio.md)** | Music metadata extraction, supported lossless/lossy formats, playlist discovery, and recommended directory organization. |
-| 🔌 **[API Reference](docs/api.md)** | Comprehensive REST, UPnP/DLNA SOAP, and MCP endpoint specifications with request/response examples. |
-| 🏗️ **[Architecture Overview](docs/architecture.md)** | Core system components, concurrency model, multi-protocol casting pipeline, and platform layer. |
-| 🛠️ **[Development Guide](docs/DEV.md)** | Building from source, multi-architecture Docker image builds, and local development workflows. |
+| **[Installation Guide](docs/install.md)** | Complete installation instructions for Linux (APT, DNF, APK, Pacman, static binaries), macOS, Windows, Docker, Kubernetes, FreeBSD, and Systemd. |
+| **Dashboard** | Built-in dashboard (`:8080`), media players, casting controls, and in-browser settings admin. |
+| **[Configuration Guide](docs/configuration.md)** | Full TOML configuration reference (`config.toml`), live hot-reload vs restart behavior, and metadata provider API keys. |
+| **[Docker Deployment](docs/docker.md)** | Docker Compose setups, single/multi/NFS volume mounting, network modes, and full environment variables table. |
+| **[Kubernetes & Helm](docs/kubernetes.md)** | Helm 3 chart deployment, host networking for SSDP multicast discovery, and persistent storage. |
+| **[AI Agent & MCP Integration](docs/mcp.md)** | Model Context Protocol setup, Claude integration (plugin, stdio, Desktop), and full tools reference catalog. |
+| **[Security & Authentication](docs/security.md)** | Administrative authentication, secure sign-in tokens, session lifetimes, and CIDR network restriction filters. |
+| **[Monitoring & Observability](docs/monitoring.md)** | High-availability probes (`/healthz`, `/readyz`), Prometheus metrics (`/metrics`), JSON telemetry, and DLNA browse caching. |
+| **[Logging & Diagnostics](docs/logging.md)** | Rolling background log files, `--debug` console tracing, custom log destinations, and log streaming endpoint (`/logs`). |
+| **[Audio & Media Features](docs/audio.md)** | Music metadata extraction, supported lossless/lossy formats, playlist discovery, and recommended directory organization. |
+| **[API Reference](docs/api.md)** | Comprehensive REST, UPnP/DLNA SOAP, and MCP endpoint specifications with request/response examples. |
+| **[Architecture Overview](docs/architecture.md)** | Core system components, concurrency model, multi-protocol casting pipeline, and platform layer. |
+| **[Development Guide](docs/DEV.md)** | Building from source, multi-architecture Docker image builds, and local development workflows. |
 
 ---
 
