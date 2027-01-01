@@ -406,6 +406,17 @@ pub async fn content_directory_control<D: DatabaseManager + 'static>(
             info!("Browse request - ObjectID: {}, BrowseFlag: {:?}, StartingIndex: {}, RequestedCount: {}",
                   params.object_id, params.browse_flag, params.starting_index, params.requested_count);
 
+            // A media item's own metadata — Samsung asks for the item it is
+            // about to play — is answered before the BASICVIEW container
+            // aliases below, because a file id of 1, 2 or 3 would otherwise be
+            // rewritten into the Music/Video/Pictures roots.
+            if params.browse_flag == BrowseFlag::Metadata {
+                if let Some(response) = handle_media_item_metadata(&params.object_id, &state).await
+                {
+                    return response;
+                }
+            }
+
             // Samsung BASICVIEW (X_GetFeatureList) advertises containers 1/2/3; some
             // firmwares (DCM10) use A/V/I. Rewrite to our real media roots so nested
             // container IDs stay on the video/audio/image paths.
@@ -417,7 +428,7 @@ pub async fn content_directory_control<D: DatabaseManager + 'static>(
             }
 
             // Samsung probes folders with BrowseMetadata and uses childCount to decide
-            // whether the folder is empty. Always answer with a single container.
+            // whether the folder is empty. Answer with a single container.
             if params.browse_flag == BrowseFlag::Metadata {
                 return handle_browse_metadata(&params, &state).await;
             }

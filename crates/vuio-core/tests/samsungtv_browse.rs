@@ -430,3 +430,72 @@ async fn empty_user_agent_from_a_discovered_samsung_gets_caption_info_header() {
         Some("video/x-mkv")
     );
 }
+
+/// Issue #79: the television asks `BrowseMetadata` for the video item (`35`)
+/// right before playing it. That answer has to be the item's own DIDL, with
+/// its `<res>` and `<sec:CaptionInfoEx>` — answering with a container leaves
+/// the set without a subtitle to ask for, even after the folder listing and
+/// media headers are right.
+#[cfg(feature = "casting")]
+#[tokio::test]
+async fn browse_metadata_for_a_media_item_returns_the_item_didl_with_its_subtitle() {
+    use axum::extract::{ConnectInfo, Extension};
+    use std::net::SocketAddr;
+
+    let temp = tempdir().expect("temporary test directory");
+    let (state, file_id) = samsungtv_state_with_video(&temp).await;
+    state
+        .database
+        .set_subtitle_available(&[file_id], true)
+        .await
+        .expect("mark subtitle available");
+    seed_samsung_tv_async(&state).await;
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "soapaction",
+        HeaderValue::from_static("\"urn:schemas-upnp-org:service:ContentDirectory:1#Browse\""),
+    );
+    let peer: SocketAddr = "192.168.1.39:50000".parse().unwrap();
+    let response = content_directory_control(
+        State(state),
+        Some(Extension(ConnectInfo(peer))),
+        headers,
+        browse_metadata_request(&file_id.to_string()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = String::from_utf8(
+        to_bytes(response.into_body(), 128 * 1024)
+            .await
+            .expect("read BrowseMetadata response")
+            .to_vec(),
+    )
+    .expect("BrowseMetadata response is UTF-8");
+
+    assert!(
+        body.contains("&lt;item "),
+        "BrowseMetadata for a file must return the item DIDL: {body}"
+    );
+    assert!(
+        !body.contains("&lt;container "),
+        "BrowseMetadata for a file must not return a container: {body}"
+    );
+    assert!(
+        body.contains("CaptionInfoEx"),
+        "the item DIDL must carry the subtitle advertisement: {body}"
+    );
+    assert!(
+        body.contains(&format!("/media/{file_id}/subtitle")),
+        "the advertisement must point at the sidecar endpoint: {body}"
+    );
+    assert!(
+        body.contains(&format!("/media/{file_id}")),
+        "the item DIDL must carry the media resource URL: {body}"
+    );
+    assert!(
+        body.contains("&lt;NumberReturned&gt;1&lt;/NumberReturned&gt;")
+            || body.contains("<NumberReturned>1</NumberReturned>"),
+        "one item returned: {body}"
+    );
+}

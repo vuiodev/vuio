@@ -666,6 +666,46 @@ pub(super) fn write_media_view<W: std::fmt::Write, V: MediaFileView>(
     output.write_str("</item>")
 }
 
+/// A single media item as a BrowseMetadata response.
+///
+/// Samsung televisions ask for the metadata of the item they are about to play
+/// before opening it. Answering with a container leaves them without the
+/// item's `<res>` and its subtitle advertisement (`<sec:CaptionInfoEx>`), which
+/// is why this is the item's own DIDL in the same SOAP envelope as any other
+/// Browse response.
+pub fn generate_media_item_metadata_response(
+    parent_id: &str,
+    file: &impl MediaFileView,
+    context: &BrowseRenderContext,
+) -> String {
+    use std::fmt::Write as _;
+
+    let mut response = String::with_capacity(1024);
+    response.push_str(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+    <s:Body>
+        <u:BrowseResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1">
+            <Result>"#,
+    );
+    let mut didl = SoapResultWriter(&mut response);
+    didl.push_str(r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:pv="http://www.pv.com/pvplay/" xmlns:sec="http://www.sec.co.kr/">"#);
+    let _ = write_media_view(&mut didl, parent_id, file, context);
+    didl.push_str("</DIDL-Lite>");
+    let _ = write!(
+        &mut response,
+        r#"</Result>
+            <NumberReturned>1</NumberReturned>
+            <TotalMatches>1</TotalMatches>
+            <UpdateID>{}</UpdateID>
+        </u:BrowseResponse>
+    </s:Body>
+</s:Envelope>"#,
+        context.update_id
+    );
+    response
+}
+
 pub fn generate_indexed_browse_response<S: DatabaseReadSession>(
     session: &mut S,
     canonical_parent: &str,

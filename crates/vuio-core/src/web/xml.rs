@@ -23,7 +23,8 @@ pub(crate) use rendering::directory_container_id;
 #[allow(unused_imports)]
 pub use rendering::{
     container_class, generate_indexed_browse_response, generate_indexed_items_response,
-    AdvertResource, BrowseRenderContext, TranscodeAdvert, ContainerSpec,
+    generate_media_item_metadata_response, AdvertResource, BrowseRenderContext, TranscodeAdvert,
+    ContainerSpec,
 };
 
 #[cfg(test)]

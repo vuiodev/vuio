@@ -1,5 +1,43 @@
 use super::*;
 
+/// BrowseMetadata for a media item: its own DIDL, with its `<res>` and its
+/// subtitle advertisement.
+///
+/// Samsung televisions also ask this for the item they are about to play.
+/// Answering with a container leaves them without those elements, so a
+/// positive numeric object id that resolves to a file row is answered here
+/// rather than falling through to `handle_browse_metadata`.
+///
+/// Returns `None` when the object id names no media file, so the caller falls
+/// through to container metadata (and to the BASICVIEW alias mapping).
+pub(super) async fn handle_media_item_metadata<D: DatabaseManager + 'static>(
+    object_id: &str,
+    state: &AppState<D>,
+) -> Option<Response> {
+    use crate::web::xml::generate_media_item_metadata_response;
+
+    let file_id = object_id.parse::<i64>().ok().filter(|id| *id > 0)?;
+    let file = state
+        .database
+        .get_file_by_id(file_id)
+        .await
+        .ok()
+        .flatten()?;
+    let context = super::music::render_context(state).await;
+    let response = generate_media_item_metadata_response("0", &file, &context);
+    Some(
+        (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "text/xml; charset=utf-8"),
+                (header::HeaderName::from_static("ext"), ""),
+            ],
+            response,
+        )
+            .into_response(),
+    )
+}
+
 /// BrowseMetadata for a single container. Samsung TVs call this before opening
 /// folders and use `childCount` to decide whether the folder is empty.
 pub(super) async fn handle_browse_metadata<D: DatabaseManager + 'static>(
