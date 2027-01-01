@@ -652,6 +652,7 @@ mod tests {
         );
         let response = crate::web::soap::content_directory_control(
             axum::extract::State(state.clone()),
+            None,
             headers,
             "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>\
              <u:Browse xmlns:u=\"urn:schemas-upnp-org:service:ContentDirectory:1\">\

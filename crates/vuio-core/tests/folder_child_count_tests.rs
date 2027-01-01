@@ -53,6 +53,7 @@ async fn browse(state: &AppState, object_id: &str, flag: &str) -> String {
     );
     let response = content_directory_control(
         State(state.clone()),
+        None,
         headers,
         browse_request(object_id, flag),
     )

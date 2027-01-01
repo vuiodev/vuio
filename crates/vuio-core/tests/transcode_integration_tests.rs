@@ -545,9 +545,13 @@ async fn browse_audio(state: &AppState) -> String {
         header::USER_AGENT,
         HeaderValue::from_static("DLNADOC/1.50 SEC_HHP_[TV]UE40D7000/1.0"),
     );
-    let response =
-        content_directory_control(State(state.clone()), headers, browse_request("audio/!all"))
-            .await;
+    let response = content_directory_control(
+        State(state.clone()),
+        None,
+        headers,
+        browse_request("audio/!all"),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     // DIDL is double-escaped inside the SOAP body; unescape enough to read it.
     String::from_utf8(

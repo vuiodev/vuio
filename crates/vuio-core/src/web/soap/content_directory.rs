@@ -386,10 +386,21 @@ impl ContentDirectoryHandler {
 
 pub async fn content_directory_control<D: DatabaseManager + 'static>(
     State(state): State<AppState<D>>,
+    peer: Option<axum::extract::Extension<
+        axum::extract::ConnectInfo<std::net::SocketAddr>,
+    >>,
     headers: HeaderMap,
     body: String,
 ) -> Response {
-    let client = crate::web::client::detect_client(&headers);
+    // The peer address is the fallback identification for a client that
+    // sends none in its headers — the empty User-Agent of issue #79 — so
+    // the DIDL it is handed carries the subtitle advertisement for the set
+    // that is actually browsing. Optional because a caller invoking this
+    // handler directly, rather than through the listener, has no peer to
+    // name, and header detection alone is then all there is.
+    let client = state
+        .dlna_client_profile(&headers, peer.as_ref().map(|peer| peer.0.0.ip()))
+        .await;
     crate::web::client::CURRENT_CLIENT.scope(client, async move {
         let action = match soap_action(&headers, &body) {
             Ok(action) => action,

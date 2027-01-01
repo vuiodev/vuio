@@ -320,6 +320,50 @@ impl RendererCache {
             .map(|renderer| renderer.friendly_name.clone())
     }
 
+    /// The DLNA client profile of the discovered renderer at `ip`, from what
+    /// its device description calls it.
+    ///
+    /// For a renderer whose HTTP requests identify nothing — Samsung sets
+    /// send an empty `User-Agent` with their media requests — this is the
+    /// only evidence of what it is, and SSDP discovery already has it. An
+    /// IPv4-mapped IPv6 peer is the same address it answers SSDP on, so the
+    /// two forms count as one.
+    pub async fn profile_for_ip(
+        &self,
+        ip: std::net::IpAddr,
+    ) -> Option<crate::web::client::DlnaClientProfile> {
+        fn normalize(address: std::net::IpAddr) -> std::net::IpAddr {
+            match address {
+                std::net::IpAddr::V6(ip) => ip
+                    .to_ipv4_mapped()
+                    .map(std::net::IpAddr::V4)
+                    .unwrap_or(std::net::IpAddr::V6(ip)),
+                address => address,
+            }
+        }
+        let ip = normalize(ip);
+        // Every entry at this address is considered, not just the first: a
+        // set discovered over several protocols may be named recognisably
+        // by one of them and not the others.
+        self.snapshot
+            .read()
+            .await
+            .renderers
+            .iter()
+            .filter(|renderer| {
+                renderer
+                    .peer_ip()
+                    .is_some_and(|address| normalize(address) == ip)
+            })
+            .filter_map(|renderer| {
+                crate::web::client::DlnaClientProfile::from_discovered_name(
+                    &renderer.friendly_name,
+                    &renderer.model_name,
+                )
+            })
+            .next()
+    }
+
     pub async fn replace(&self, mut renderers: Vec<RendererDevice>) {
         renderers.sort_by(|left, right| {
             left.friendly_name
@@ -569,5 +613,33 @@ mod tests {
         assert_eq!(renderers.len(), 2);
         assert_eq!(renderers[0].friendly_name, "Bedroom");
         assert_eq!(renderers[1].friendly_name, "Living Room");
+    }
+
+    /// Issue #79: the television's media requests carry an empty User-Agent,
+    /// so the profile has to come from the renderer SSDP found at its address.
+    #[cfg(feature = "casting")]
+    #[tokio::test]
+    async fn renderer_cache_maps_a_peer_address_to_its_profile() {
+        let cache = RendererCache::new();
+        cache
+            .replace(vec![renderer(
+                "uuid:tv",
+                "[TV] Samsung 7 Series (49)",
+                "",
+                "192.168.1.39",
+            )])
+            .await;
+
+        assert_eq!(
+            cache
+                .profile_for_ip("192.168.1.39".parse().unwrap())
+                .await,
+            Some(crate::web::client::DlnaClientProfile::SamsungTv)
+        );
+        assert_eq!(
+            cache.profile_for_ip("192.168.1.99".parse().unwrap()).await,
+            None,
+            "an address no discovered renderer answers from has no profile"
+        );
     }
 }

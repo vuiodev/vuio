@@ -308,6 +308,34 @@ impl<D: DatabaseManager> AppState<D> {
     pub fn current_config(&self) -> Arc<AppConfig> {
         self.live_config.load()
     }
+
+    /// Which DLNA client a request comes from: its headers first, and — for
+    /// a client that identifies nothing there, as a Samsung television does
+    /// with an empty `User-Agent` — the discovered renderer at its address.
+    ///
+    /// Without the second half such a set is `Standard` on every request, so
+    /// it is never offered the subtitle advertisement its own firmware reads
+    /// (issue #79), even though discovery knows it by name at that address.
+    /// The lookup reads the current snapshot only; it never starts a
+    /// discovery round of its own on a request path.
+    pub async fn dlna_client_profile(
+        &self,
+        headers: &axum::http::HeaderMap,
+        peer_ip: Option<std::net::IpAddr>,
+    ) -> crate::web::client::DlnaClientProfile {
+        #[cfg(feature = "casting")]
+        let discovered = match peer_ip {
+            Some(ip) => self.discovered_tvs.profile_for_ip(ip).await,
+            None => None,
+        };
+        #[cfg(not(feature = "casting"))]
+        let discovered = {
+            let _ = peer_ip;
+            None
+        };
+        crate::web::client::detect_client_with_fallback(headers, discovered)
+    }
+
     /// Get the server's IP address using unified logic from platform_info
     pub fn get_server_ip(&self) -> String {
         // An explicit host address must win over container/interface auto-detection.

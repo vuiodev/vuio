@@ -13,6 +13,76 @@ pub enum DlnaClientProfile {
     Standard,
 }
 
+/// Whether `word` appears in `text` as a whole token, so that a name like
+/// "LG" matches without every word that merely contains those letters doing so.
+fn contains_word(text: &str, word: &str) -> bool {
+    text.split(|character: char| !character.is_alphanumeric())
+        .any(|token| token == word)
+}
+
+impl DlnaClientProfile {
+    /// The profile a discovered renderer belongs to, from the friendly name
+    /// and model name its UPnP description advertises.
+    ///
+    /// This is the fallback for renderers whose HTTP requests carry no usable
+    /// `User-Agent` — a Samsung set, for instance, sends an empty one with its
+    /// media requests, so header detection alone can only call it `Standard`
+    /// and withhold the Samsung subtitle advertisement it would have acted on.
+    /// SSDP discovery already knows such a set by name at its address, which
+    /// is what this reads. `None` means the name says nothing recognisable,
+    /// and the caller keeps whatever the headers said.
+    pub fn from_discovered_name(friendly_name: &str, model_name: &str) -> Option<Self> {
+        let text = format!("{friendly_name} {model_name}").to_lowercase();
+        if text.contains("xbox") {
+            Some(Self::Xbox)
+        } else if text.contains("playstation") {
+            Some(Self::PlayStation)
+        } else if text.contains("samsung") || text.contains("sec_hhp") {
+            // The Q range is the only distinction the two Samsung profiles
+            // draw, and it is the bookmark unit; a plain set must not be
+            // rounded up to it on a vague resemblance.
+            if text.contains("samsung q")
+                || text.contains("series q")
+                || text.contains("qled")
+            {
+                Some(Self::SamsungTvQ)
+            } else {
+                Some(Self::SamsungTv)
+            }
+        } else if text.contains("lge")
+            || text.contains("lg-tv")
+            || text.contains("lg tv")
+            || contains_word(&text, "lg")
+        {
+            Some(Self::LgTv)
+        } else if text.contains("panasonic") || text.contains("viera") {
+            Some(Self::PanasonicTv)
+        } else if text.contains("blu-ray") || text.contains("bluray") {
+            Some(Self::SonyBdp)
+        } else if text.contains("bravia") || text.contains("sony") {
+            Some(Self::SonyBravia)
+        } else {
+            None
+        }
+    }
+}
+
+/// The profile for one request: what its headers say, unless they say nothing
+/// recognisable — which is what `Standard` means here — in which case the
+/// profile of the discovered renderer at the issuing address, if there is
+/// one. An explicit identification in the headers always wins over the
+/// address, so a player running on a television is still itself.
+pub fn detect_client_with_fallback(
+    headers: &HeaderMap,
+    discovered: Option<DlnaClientProfile>,
+) -> DlnaClientProfile {
+    let detected = detect_client(headers);
+    if detected != DlnaClientProfile::Standard {
+        return detected;
+    }
+    discovered.unwrap_or(DlnaClientProfile::Standard)
+}
+
 pub fn detect_client(headers: &HeaderMap) -> DlnaClientProfile {
     // 1. Check X-AV-Client-Info header first (commonly used by Sony)
     if let Some(av_info) = headers
@@ -95,7 +165,19 @@ pub fn log_renderer_request(
     method: &axum::http::Method,
     headers: &HeaderMap,
 ) -> DlnaClientProfile {
-    let profile = detect_client(headers);
+    log_renderer_request_with_profile(resource, method, headers, detect_client(headers))
+}
+
+/// [`log_renderer_request`] for a caller that has already resolved the
+/// profile — including the discovered-renderer fallback — so the line says
+/// the profile the response was actually shaped by, not the one the headers
+/// alone would have given.
+pub fn log_renderer_request_with_profile(
+    resource: &str,
+    method: &axum::http::Method,
+    headers: &HeaderMap,
+    profile: DlnaClientProfile,
+) -> DlnaClientProfile {
     let header = |name: &str| {
         headers
             .get(name)
@@ -106,12 +188,14 @@ pub fn log_renderer_request(
     tracing::info!(
         target: "vuio::renderer",
         "{method} {resource} | profile={profile:?} | ua={:?} | av-client={:?} | \
-         TimeSeekRange={:?} | Range={:?} | getcontentFeatures={:?} | transferMode={:?}",
+         TimeSeekRange={:?} | Range={:?} | getcontentFeatures={:?} | \
+         getCaptionInfo.sec={:?} | transferMode={:?}",
         header("user-agent"),
         header("x-av-client-info"),
         header("timeseekrange.dlna.org"),
         header("range"),
         header("getcontentfeatures.dlna.org"),
+        header("getcaptioninfo.sec"),
         header("transfermode.dlna.org"),
     );
     profile
@@ -153,5 +237,67 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(detect_client(&headers), DlnaClientProfile::PanasonicTv);
+    }
+
+    #[test]
+    fn discovered_names_map_to_their_profiles() {
+        // The set from issue #79: it discovers as this renderer, at the
+        // address its requests come from, with an empty User-Agent.
+        assert_eq!(
+            DlnaClientProfile::from_discovered_name("[TV] Samsung 7 Series (49)", ""),
+            Some(DlnaClientProfile::SamsungTv)
+        );
+        assert_eq!(
+            DlnaClientProfile::from_discovered_name("[TV] Samsung Q7 Series (49)", ""),
+            Some(DlnaClientProfile::SamsungTvQ)
+        );
+        assert_eq!(
+            DlnaClientProfile::from_discovered_name("[TV] Samsung QLED 4K", "QN90A"),
+            Some(DlnaClientProfile::SamsungTvQ)
+        );
+        assert_eq!(
+            DlnaClientProfile::from_discovered_name("Living Room TV", "UE40D7000"),
+            None,
+            "a bare model number with no maker says nothing"
+        );
+        assert_eq!(
+            DlnaClientProfile::from_discovered_name("[TV] LG webOS TV", ""),
+            Some(DlnaClientProfile::LgTv)
+        );
+        assert_eq!(
+            DlnaClientProfile::from_discovered_name("Sony BRAVIA", ""),
+            Some(DlnaClientProfile::SonyBravia)
+        );
+        assert_eq!(
+            DlnaClientProfile::from_discovered_name("Some Speaker", "SomeModel"),
+            None
+        );
+    }
+
+    #[test]
+    fn fallback_applies_only_when_the_headers_say_nothing() {
+        // No User-Agent at all, as the Samsung set sends: the discovered
+        // renderer at its address decides.
+        let headers = HeaderMap::new();
+        assert_eq!(
+            detect_client_with_fallback(&headers, Some(DlnaClientProfile::SamsungTv)),
+            DlnaClientProfile::SamsungTv
+        );
+        assert_eq!(
+            detect_client_with_fallback(&headers, None),
+            DlnaClientProfile::Standard
+        );
+
+        // An identified player on a known television is still itself: the
+        // headers outrank the address.
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::USER_AGENT,
+            "Panasonic MIL DLNA CP UPnP/1.0 DLNADOC/1.50".parse().unwrap(),
+        );
+        assert_eq!(
+            detect_client_with_fallback(&headers, Some(DlnaClientProfile::SamsungTv)),
+            DlnaClientProfile::PanasonicTv
+        );
     }
 }

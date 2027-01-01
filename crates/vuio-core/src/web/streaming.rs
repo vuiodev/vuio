@@ -71,12 +71,24 @@ pub async fn serve_media<D: DatabaseManager>(
 ) -> Result<Response, AppError> {
     let start_time = Instant::now();
 
+    // Resolved once, before anything is logged or shaped: a set that
+    // identifies nothing in its headers is still recognised by the address
+    // discovery found it at (issue #79).
+    let client_profile = state
+        .dlna_client_profile(&headers, Some(client_addr.ip()))
+        .await;
+
     // Only the opening request of a playback, not every range request that
     // follows it — what this is for is seeing which resource a renderer chose
     // and how it seeks, and one line per scrub says that without one line per
     // buffer refill.
     if !headers.contains_key(header::RANGE) {
-        crate::web::client::log_renderer_request(&format!("/media/{id}"), &method, &headers);
+        crate::web::client::log_renderer_request_with_profile(
+            &format!("/media/{id}"),
+            &method,
+            &headers,
+            client_profile,
+        );
     }
 
     let file_id = media_id_from_path_segment(&id).ok_or_else(|| {
@@ -173,9 +185,7 @@ pub async fn serve_media<D: DatabaseManager>(
     let metadata = file.metadata().await.map_err(AppError::Io)?;
     let file_size = metadata.len();
 
-    let client = crate::web::client::detect_client(&headers);
-
-    let mime_override = match client {
+    let mime_override = match client_profile {
         crate::web::client::DlnaClientProfile::SamsungTv
         | crate::web::client::DlnaClientProfile::SamsungTvQ
             if file_info.mime_type == "video/x-matroska" =>
@@ -211,23 +221,32 @@ pub async fn serve_media<D: DatabaseManager>(
             "DLNA.ORG_OP=11;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000",
         );
 
-    // CaptionInfo.sec injection for Samsung TVs when subtitles exist
-    if let Some(caption_req) = headers
+    // CaptionInfo.sec injection for Samsung TVs when subtitles exist. Either
+    // the set asks for it with `getCaptionInfo.sec: 1`, or it is a known
+    // Samsung set — by its headers, or by the address discovery found it at —
+    // in which case the header is sent unasked: a set that was never told
+    // about the subtitle in the DIDL may never think to ask, and the header
+    // is ignored by anything that does not read it.
+    let caption_requested = headers
         .get("getcaptioninfo.sec")
         .and_then(|h| h.to_str().ok())
-    {
-        if caption_req == "1" && file_info.subtitle_available {
-            let srt_url = format!(
-                "{}/media/{}/subtitle",
-                state.advertised_http_origin(),
-                file_id,
-            );
-            debug!(
-                "Injecting Samsung subtitle header CaptionInfo.sec: {}",
-                srt_url
-            );
-            response_builder = response_builder.header("CaptionInfo.sec", srt_url);
-        }
+        == Some("1");
+    let is_samsung = matches!(
+        client_profile,
+        crate::web::client::DlnaClientProfile::SamsungTv
+            | crate::web::client::DlnaClientProfile::SamsungTvQ
+    );
+    if (caption_requested || is_samsung) && file_info.subtitle_available {
+        let srt_url = format!(
+            "{}/media/{}/subtitle",
+            state.advertised_http_origin(),
+            file_id,
+        );
+        debug!(
+            "Injecting Samsung subtitle header CaptionInfo.sec: {}",
+            srt_url
+        );
+        response_builder = response_builder.header("CaptionInfo.sec", srt_url);
     }
 
     let (start, end, is_range_request) = if let Some(range_header) = headers.get(header::RANGE) {
