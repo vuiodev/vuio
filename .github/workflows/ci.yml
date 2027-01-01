@@ -151,16 +151,35 @@ jobs:
           fi
       - name: Check semver against the last published release
         run: |
-          # vuio-core is not on crates.io until the 0.1 release; there is
-          # nothing to compare against until then, and that is not a failure.
           published=$(curl -sS -H "User-Agent: vuio-ci" \
             -o /dev/null -w '%{http_code}' \
             https://crates.io/api/v1/crates/vuio-core)
-          if [ "$published" = "200" ]; then
-            cargo semver-checks check-release -p vuio-core
-          else
+          if [ "$published" != "200" ]; then
             echo "vuio-core is not published yet (HTTP $published); no baseline to compare."
+            exit 0
           fi
+
+          # cargo-semver-checks exits 0 for a clean comparison, 1 for a semver
+          # violation, and 101 for an internal error such as a baseline it
+          # cannot resolve. The only published release, 0.0.50, depends on
+          # vuio-web 0.0.50, which has been yanked, so cargo cannot resolve
+          # that baseline. Only that specific error is skipped: a yanked
+          # baseline is not a semver verdict. Once a fresh vuio-core release
+          # (which no longer depends on vuio-web) is published, the baseline
+          # resolves again and the check runs and fails on violations.
+          set +e
+          output=$(cargo semver-checks check-release -p vuio-core 2>&1)
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$status" -eq 101 ] && grep -q 'is yanked' <<< "$output"; then
+            echo "::warning::The published vuio-core baseline cannot be resolved because a dependency is yanked; skipping until a new vuio-core release is published."
+            exit 0
+          fi
+          exit "$status"
 
   # ===================================================================
   # Every feature must build alone and with none of them enabled.
