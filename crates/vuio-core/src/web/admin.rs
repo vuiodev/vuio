@@ -286,6 +286,14 @@ const MEDIA_FIELDS: &[FieldSpec] = &[
         Impact::Live,
         "Read .m3u and .pls files found in the libraries.",
     ),
+    optional(
+        "media.subtitles_enabled",
+        "Enable subtitles",
+        FieldKind::Bool,
+        Impact::Live,
+        "Discover, advertise and serve external sidecar subtitles (.srt, .ass, .ssa). \
+         Turn off to disable subtitles completely for every client.",
+    ),
     noted(
         optional(
             "media.unavailable_root_grace_hours",

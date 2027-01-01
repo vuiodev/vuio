@@ -209,6 +209,9 @@ impl AppConfig {
             scan_playlists: std::env::var("VUIO_SCAN_PLAYLISTS")
                 .map(|v| v.to_lowercase() == "true")
                 .unwrap_or(true),
+            subtitles_enabled: env_flag("VUIO_SUBTITLES_ENABLED")
+                .or_else(|| env_flag("VUIO_SUBTITLES"))
+                .unwrap_or(true),
             unavailable_root_grace_hours: std::env::var("VUIO_UNAVAILABLE_ROOT_GRACE_HOURS")
                 .ok()
                 .and_then(|value| value.parse().ok())
@@ -476,6 +479,7 @@ impl AppConfig {
                 cleanup_deleted_files: true,
                 autoplay_enabled: true,
                 scan_playlists: true,
+                subtitles_enabled: true,
                 unavailable_root_grace_hours: default_unavailable_root_grace_hours(),
                 full_rescan_interval_hours: default_full_rescan_interval_hours(),
                 supported_extensions: platform_config.get_default_media_extensions(),

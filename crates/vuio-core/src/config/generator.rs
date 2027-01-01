@@ -114,6 +114,7 @@ impl ConfigGenerator {
         media_table["cleanup_deleted_files"] = value(config.media.cleanup_deleted_files);
         media_table["autoplay_enabled"] = value(config.media.autoplay_enabled);
         media_table["scan_playlists"] = value(config.media.scan_playlists);
+        media_table["subtitles_enabled"] = value(config.media.subtitles_enabled);
         media_table["unavailable_root_grace_hours"] =
             value(config.media.unavailable_root_grace_hours as i64);
         media_table["full_rescan_interval_hours"] =
@@ -534,6 +535,7 @@ mod tests {
                 cleanup_deleted_files: false,
                 autoplay_enabled: false,
                 scan_playlists: false,
+                subtitles_enabled: false,
                 unavailable_root_grace_hours: 168,
                 full_rescan_interval_hours: 24,
                 supported_extensions: vec!["mp4".to_string(), "avi".to_string()],
@@ -651,6 +653,7 @@ mod tests {
                 cleanup_deleted_files: true,
                 autoplay_enabled: true,
                 scan_playlists: true,
+                subtitles_enabled: true,
                 unavailable_root_grace_hours: 168,
                 full_rescan_interval_hours: 24,
                 supported_extensions: vec!["mp4".to_string()],
@@ -719,6 +722,21 @@ mod tests {
         assert_eq!(reloaded.database.cache_mb, 512);
         assert_eq!(reloaded.media.directories[0].case_sensitive, Some(true));
         assert_eq!(reloaded, config);
+    }
+
+    #[test]
+    fn subtitles_enabled_survives_a_save() {
+        let mut config = AppConfig::default_for_platform();
+        assert!(config.media.subtitles_enabled);
+        config.media.subtitles_enabled = false;
+
+        let toml_content = ConfigGenerator::new()
+            .expect("generator")
+            .generate_config(&config)
+            .expect("generate");
+        assert!(toml_content.contains("subtitles_enabled = false"));
+        let reloaded: AppConfig = toml::from_str(&toml_content).expect("parse");
+        assert!(!reloaded.media.subtitles_enabled);
     }
 
     /// `case_sensitive` is absent by default and must stay absent: the key's

@@ -45,6 +45,7 @@ supported_extensions = [
 ]
 # cleanup_deleted_files = true          # Drop files the startup scan finds gone
 # autoplay_enabled = true               # Let renderers continue to the next item
+# subtitles_enabled = true              # Discover, advertise and serve sidecar subtitles
 # scan_playlists = true                 # Index .m3u and .pls files
 # unavailable_root_grace_hours = 168    # How long an offline library keeps its content
 

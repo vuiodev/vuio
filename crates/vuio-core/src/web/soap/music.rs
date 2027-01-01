@@ -610,6 +610,7 @@ pub(super) async fn render_context<D: DatabaseManager>(
         server_ip: state.get_server_ip(),
         server_port: state.http_binding.port(),
         autoplay_enabled: state.current_config().media.autoplay_enabled,
+        subtitles_enabled: state.current_config().media.subtitles_enabled,
         update_id: state.content_update_id.load(Ordering::SeqCst),
         bookmarks,
         transcode: crate::web::transcode_advert(state),

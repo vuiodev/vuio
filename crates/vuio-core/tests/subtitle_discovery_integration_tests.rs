@@ -23,12 +23,24 @@ async fn get_with_user_agent(
     uri: &str,
     user_agent: Option<&str>,
 ) -> (StatusCode, Vec<u8>, Option<String>) {
-    let mut request = Request::builder().method("GET").uri(uri);
+    let mut request = Request::builder().method("GET").uri(uri).header(
+        "authorization",
+        "Bearer test-management-token-which-is-long-enough",
+    );
     if let Some(user_agent) = user_agent {
         request = request.header(axum::http::header::USER_AGENT, user_agent);
     }
     let response = create_router(state.clone())
-        .oneshot(request.body(Body::empty()).expect("build request"))
+        .oneshot(
+            request
+                .extension(axum::extract::ConnectInfo(
+                    "127.0.0.1:12345"
+                        .parse::<std::net::SocketAddr>()
+                        .expect("peer address"),
+                ))
+                .body(Body::empty())
+                .expect("build request"),
+        )
         .await
         .expect("serve request");
     let status = response.status();
@@ -315,6 +327,69 @@ async fn ass_and_ssa_sidecars_are_converted_for_tvs_and_browsers() {
         .is_some_and(|value| value.starts_with("text/x-ssa")));
     let raw = String::from_utf8(body).expect("raw ssa utf8");
     assert!(raw.contains("Dialogue: Marked=0"));
+}
+
+#[tokio::test]
+async fn disabling_subtitles_hides_endpoints_and_api_live() {
+    let temp = tempdir().expect("temp");
+    let media_root = temp.path().join("media");
+    tokio::fs::create_dir_all(&media_root)
+        .await
+        .expect("create media dir");
+    let root = std::fs::canonicalize(&media_root).expect("canonical root");
+    let video = root.join("Film.mkv");
+    write(&video, "video").await;
+    write(
+        &root.join("Film.srt"),
+        "1\n00:00:00,000 --> 00:00:01,000\nHi\n",
+    )
+    .await;
+
+    let state = common::state_over(temp.path(), &root).await;
+    let files = common::scan_into(&state).await;
+    let id = files
+        .iter()
+        .find(|file| file.filename == "Film.mkv")
+        .and_then(|file| file.id)
+        .expect("film id");
+    assert!(files[0].subtitle_available);
+
+    // Enabled initially.
+    let (status, body, _) = get(&state, &format!("/media/{id}/subtitles")).await;
+    assert_eq!(status, StatusCode::OK);
+    let listing: serde_json::Value = serde_json::from_slice(&body).expect("listing json");
+    assert_eq!(listing["subtitles"].as_array().map(Vec::len), Some(1));
+
+    let mut config = (*state.current_config()).clone();
+    config.media.subtitles_enabled = false;
+    state.live_config.store(std::sync::Arc::new(config));
+
+    let (status, _, _) = get(&state, &format!("/media/{id}/subtitles")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = get(&state, &format!("/media/{id}/subtitle")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = get(&state, &format!("/media/{id}/subtitle.vtt")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    #[cfg(feature = "dashboard")]
+    {
+        let (status, body, _) = get(&state, "/api/media").await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "api/media body: {}",
+            String::from_utf8_lossy(&body)
+        );
+        let listing: serde_json::Value = serde_json::from_slice(&body).expect("media json");
+        assert_eq!(listing["files"][0]["subs"], false, "{listing}");
+    }
+
+    // Re-enabling applies live without a rescan.
+    let mut config = (*state.current_config()).clone();
+    config.media.subtitles_enabled = true;
+    state.live_config.store(std::sync::Arc::new(config));
+    let (status, _, _) = get(&state, &format!("/media/{id}/subtitle")).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]

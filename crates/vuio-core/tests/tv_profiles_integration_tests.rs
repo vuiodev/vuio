@@ -215,6 +215,36 @@ async fn discovered_philips_tv_gets_the_caption_handshake() {
 }
 
 #[tokio::test]
+async fn disabling_subtitles_hides_didl_captions_and_caption_info_headers() {
+    let temp = tempdir().expect("temporary directory");
+    let (state, file_id) = state_with_subtitled_film(&temp).await;
+    seed_tv(
+        &state,
+        "192.168.1.39",
+        "Samsung Electronics",
+        "UE49KS7000",
+        "AllShare1.0",
+        "Samsung TV DMR",
+        "Living Room",
+    )
+    .await;
+    let peer: SocketAddr = "192.168.1.39:50000".parse().unwrap();
+
+    let mut config = (*state.current_config()).clone();
+    config.media.subtitles_enabled = false;
+    state.live_config.store(std::sync::Arc::new(config));
+
+    let browse = browse_from(&state, peer).await;
+    assert!(browse.contains(&format!("/media/{file_id}")), "{browse}");
+    assert!(!browse.contains("CaptionInfoEx"), "{browse}");
+    assert!(!browse.contains("text/srt"), "{browse}");
+    assert!(!browse.contains("/subtitle"), "{browse}");
+
+    let media = media_get_from(&state, peer, file_id).await;
+    assert!(media.headers().get("captioninfo.sec").is_none());
+}
+
+#[tokio::test]
 async fn vlc_upnp_browser_is_offered_the_srt_resource() {
     let temp = tempdir().expect("temporary directory");
     let (state, file_id) = state_with_subtitled_film(&temp).await;

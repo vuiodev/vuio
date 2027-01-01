@@ -378,7 +378,7 @@ pub(crate) fn caption_info_url<D: DatabaseManager>(
     file_id: i64,
     subtitle_available: bool,
 ) -> Option<String> {
-    if !subtitle_available {
+    if !subtitle_available || !state.current_config().media.subtitles_enabled {
         return None;
     }
     let caption_requested = headers
@@ -427,6 +427,9 @@ async fn load_subtitle_file<D: DatabaseManager>(
     state: &AppState<D>,
     id: &str,
 ) -> Result<(i64, crate::database::FileLocation), AppError> {
+    if !state.current_config().media.subtitles_enabled {
+        return Err(AppError::NotFound);
+    }
     let file_id = id.parse::<i64>().map_err(|_| {
         state.web_metrics.record_error();
         AppError::NotFound

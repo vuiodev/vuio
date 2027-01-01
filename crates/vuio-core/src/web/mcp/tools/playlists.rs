@@ -177,6 +177,7 @@ pub(crate) async fn tool_get_playlist_tracks<D: DatabaseManager + 'static>(
         .ok_or("Missing 'playlist_id' parameter")?;
 
     let origin = server_origin(state);
+    let subtitles_enabled = state.current_config().media.subtitles_enabled;
     let list = state
         .database
         .clone()
@@ -187,7 +188,12 @@ pub(crate) async fn tool_get_playlist_tracks<D: DatabaseManager + 'static>(
                 0,
                 usize::MAX,
                 |file| {
-                    tracks.push(media_file_view_to_json(&file, &origin, None));
+                    tracks.push(media_file_view_to_json(
+                        &file,
+                        &origin,
+                        None,
+                        subtitles_enabled,
+                    ));
                     Ok(())
                 },
             )?;
