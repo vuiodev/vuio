@@ -128,6 +128,8 @@ Update an installed binary to the latest GitHub release:
 
 ```bash
 vuio --update
+# or
+vuio update
 ```
 
 ---

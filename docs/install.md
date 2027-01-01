@@ -244,7 +244,7 @@ Deploy VuIO to a Kubernetes cluster using the official Helm chart from GHCR. For
 
 ```bash
 # Install directly from GitHub Container Registry
-helm install vuio oci://ghcr.io/vuiodev/charts/vuio --version 0.0.55
+helm install vuio oci://ghcr.io/vuiodev/charts/vuio --version 0.0.56
 ```
 
 Or install from local source:
@@ -322,6 +322,8 @@ VuIO features a built-in self-updater. To update an existing installed binary to
 
 ```bash
 vuio --update
+# or
+vuio update
 ```
 
 What it downloads is checked against the SHA-256 the release publishes for it — the
