@@ -20,15 +20,40 @@ fn contains_word(text: &str, word: &str) -> bool {
         .any(|token| token == word)
 }
 
-/// Whether a Samsung model number names the Q range: `QN…` and `QE…`/`QA…`
-/// for the regional QLED lines, or a bare `Q` followed by the series digit.
-/// Checked on the model alone because a television whose network name was
-/// changed has a friendly name with nothing in it.
+/// Whether a lowercase Samsung model number names a QLED.
+///
+/// The model is a region prefix, a two-digit size and the series:
+/// `QN55Q7CN` (North America), `QE55QN95AATXXU` (Europe), `TQ43Q68CAUXXC`
+/// (European retail), `GQ55Q90T`, `QA65Q60D` (Asia), `QN90A` or a bare
+/// `Q90R`. `QN`/`QE` name QLED in their regions outright, and after any
+/// regional prefix the series naming the set starts with `Q` for a QLED
+/// (`TQ43Q68C…`) and something else for every other line (`QA65CU8500…` is
+/// a Crystal UHD, `UA65DU8000…` likewise, `QA65S90C…` an OLED), so the size —
+/// and only the size — is skipped. Checked on the model alone because a
+/// television whose network name was changed has a friendly name with nothing
+/// in it.
 fn is_samsung_q_model(model: &str) -> bool {
-    model.starts_with("qn")
+    let bytes = model.as_bytes();
+    if model.starts_with("qn")
         || model.starts_with("qe")
-        || model.starts_with("qa")
-        || matches!(model.as_bytes(), [b'q', next, ..] if next.is_ascii_digit())
+        || matches!(bytes, [b'q', next, ..] if next.is_ascii_digit())
+    {
+        return true;
+    }
+    let mut index = 0;
+    while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
+        index += 1;
+    }
+    while index < bytes.len() && bytes[index].is_ascii_digit() {
+        index += 1;
+    }
+    if index == 0 {
+        return false;
+    }
+    let series = &bytes[index..];
+    series.starts_with(b"qn")
+        || series.starts_with(b"qe")
+        || matches!(series, [b'q', next, ..] if next.is_ascii_digit())
 }
 
 impl DlnaClientProfile {
@@ -286,6 +311,10 @@ mod tests {
             DlnaClientProfile::from_renderer("[TV] Samsung QLED 4K", "QN90A", ""),
             Some(DlnaClientProfile::SamsungTvQ)
         );
+        assert_eq!(
+            DlnaClientProfile::from_renderer("[TV] Samsung 5 Series (49)", "UN49M5300", "Samsung Electronics"),
+            Some(DlnaClientProfile::SamsungTv)
+        );
         // A set whose network name the owner changed: the friendly name says
         // nothing, the manufacturer still does.
         assert_eq!(
@@ -302,6 +331,54 @@ mod tests {
             None,
             "a bare model number with no maker says nothing"
         );
+
+        // Samsung model numbers from every DLNA TV generation: the friendly
+        // names differ by firmware (`[TV]Samsung LED55`, `Samsung LED`, a
+        // renamed room), so these all carry an empty friendly name and rely
+        // on the manufacturer and model alone.
+        // 2011 D, 2013 F, 2014 H, 2016 K, 2019 R, 2020 T, 2023 C (Asia),
+        // 2023 C (retail TQ), 2024 D (Asia), 2024 D (Europe), hospitality
+        // BU, OLED S90C — none of these are QLED.
+        for model in [
+            "UE40D7000",
+            "UN46F8000",
+            "UE55H6400",
+            "UE65KS9590",
+            "UN65TU7000FXZA",
+            "QA65CU8500SXNZ",
+            "TQ43CU7172UXXC",
+            "UA65DU8000SXNZ",
+            "UE55DU8000",
+            "HG55BU800EUXEN",
+            "QA65S90CASXNZ",
+        ] {
+            assert_eq!(
+                DlnaClientProfile::from_renderer("Living Room", model, "Samsung Electronics"),
+                Some(DlnaClientProfile::SamsungTv),
+                "{model}"
+            );
+        }
+        // QLED across regions and retail codes: NA QN, EU QE, EU retail TQ/GQ,
+        // Asia QA with a Q series, and the 2025 F range.
+        for model in [
+            "QN49Q70RAFXZA",
+            "QN75Q90RAFXZA",
+            "QE55Q90T",
+            "QE55QN95AATXXU",
+            "TQ43Q68CAUXXC",
+            "GQ55Q90T",
+            "QA65Q60D",
+            "QN90A",
+            "QN90F",
+            "Q90R",
+        ] {
+            assert_eq!(
+                DlnaClientProfile::from_renderer("Living Room", model, "Samsung Electronics"),
+                Some(DlnaClientProfile::SamsungTvQ),
+                "{model}"
+            );
+        }
+
         assert_eq!(
             DlnaClientProfile::from_renderer("[TV] LG webOS TV", "", "LG Electronics"),
             Some(DlnaClientProfile::LgTv)
