@@ -50,7 +50,7 @@ pub(crate) async fn extract_stream_info(
 /// scan. Bumping it also refreshes the subtitle flag after sidecar discovery
 /// changes.
 #[cfg(not(feature = "metadata"))]
-pub(crate) const TAGS_VERSION: u32 = 1;
+pub(crate) const TAGS_VERSION: u32 = 2;
 
 #[cfg(test)]
 mod tests;

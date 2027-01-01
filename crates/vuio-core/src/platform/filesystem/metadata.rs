@@ -32,7 +32,7 @@ use symphonia::core::meta::{MetadataOptions, MetadataRevision, RawValue, Standar
 /// written by an older extractor even though the file itself has not changed.
 /// The file is opened and parsed on every scan regardless, so a bump costs one
 /// database write per record and no extra I/O.
-pub(crate) const TAGS_VERSION: u32 = 3;
+pub(crate) const TAGS_VERSION: u32 = 4;
 
 /// Longest tag value kept in `media_tags`.
 ///

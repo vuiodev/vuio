@@ -1356,7 +1356,7 @@ mod tests {
         let arbitrary = root.join("Random Folder/English.srt");
         std::fs::create_dir_all(arbitrary.parent().expect("parent")).expect("create subfolder");
         std::fs::write(&arbitrary, b"1\n").expect("write arbitrary subtitle");
-        handle_file_system_event(FileSystemEvent::Created(arbitrary), &state)
+        handle_file_system_event(FileSystemEvent::Created(arbitrary.clone()), &state)
             .await
             .expect("arbitrary subtitle created");
         let indexed = state
@@ -1369,6 +1369,38 @@ mod tests {
             indexed.subtitle_available,
             "a subtitle in an arbitrary subfolder belongs to the single media file"
         );
+
+        // ASS/SSA sidecars are watched the same way as SRT.
+        std::fs::remove_file(&arbitrary).expect("remove arbitrary subtitle");
+        handle_file_system_event(
+            FileSystemEvent::Deleted {
+                path: arbitrary,
+                is_directory: Some(false),
+            },
+            &state,
+        )
+        .await
+        .expect("arbitrary subtitle deleted");
+        let indexed = state
+            .database
+            .get_file_by_path(&track)
+            .await
+            .expect("query")
+            .expect("indexed");
+        assert!(!indexed.subtitle_available);
+        let ass = root.join("episode.ass");
+        std::fs::write(&ass, b"[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\n")
+            .expect("write ass subtitle");
+        handle_file_system_event(FileSystemEvent::Created(ass), &state)
+            .await
+            .expect("ass subtitle created");
+        let indexed = state
+            .database
+            .get_file_by_path(&track)
+            .await
+            .expect("query")
+            .expect("indexed");
+        assert!(indexed.subtitle_available, "ASS sidecar must be detected");
     }
 
     /// Renaming a file keeps its identifier, so everything that references it

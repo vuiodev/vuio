@@ -9,7 +9,7 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
-use std::{path::PathBuf, sync::atomic::Ordering, time::Instant};
+use std::{sync::atomic::Ordering, time::Instant};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 use tracing::{debug, error};
@@ -448,21 +448,33 @@ async fn load_subtitle_file<D: DatabaseManager>(
     Ok((file_id, file_info))
 }
 
-/// Resolve a media id and an optional selection to a sidecar `.srt`, shared by
-/// the raw and WebVTT handlers.
-async fn resolve_srt_path<D: DatabaseManager>(
+/// Resolve a media id and an optional selection to a sidecar subtitle track,
+/// shared by the raw and WebVTT handlers.
+async fn resolve_subtitle_track<D: DatabaseManager>(
     state: &AppState<D>,
     id: &str,
     query: &SubtitleQuery,
-) -> Result<PathBuf, AppError> {
+) -> Result<crate::media::subtitles::SubtitleTrack, AppError> {
     let (_, file_info) = load_subtitle_file(state, id).await?;
     let tracks = crate::media::subtitles::discover_subtitles(&file_info.path).await;
     crate::media::subtitles::select_subtitle(&tracks, query.track, query.lang.as_deref())
-        .map(|track| track.path.clone())
+        .cloned()
         .ok_or_else(|| {
             state.web_metrics.record_error();
             AppError::NotFound
         })
+}
+
+async fn read_subtitle_text(path: &std::path::Path) -> Result<String, AppError> {
+    let metadata = tokio::fs::metadata(path).await.map_err(AppError::Io)?;
+    if metadata.len() > MAX_SUBTITLE_BYTES {
+        return Err(AppError::NotFound);
+    }
+    let raw = tokio::fs::read(path).await.map_err(AppError::Io)?;
+    // Sidecars are routinely CP1251/Windows-1252 or UTF-16 rather than UTF-8. Decoding
+    // keeps timings intact and mangles at worst a handful of accented characters, which
+    // beats refusing to show subtitles at all.
+    Ok(crate::web::subtitles::decode_subtitle_text(&raw))
 }
 
 /// List every sidecar subtitle found for a media file, with URLs for both the
@@ -480,6 +492,7 @@ pub async fn list_subtitles<D: DatabaseManager>(
             let query = format!("?track={index}");
             serde_json::json!({
                 "index": index,
+                "format": track.format.as_str(),
                 "language": track.language,
                 "label": track.label,
                 "forced": track.forced,
@@ -493,50 +506,60 @@ pub async fn list_subtitles<D: DatabaseManager>(
     Ok(Json(serde_json::json!({ "subtitles": subtitles })).into_response())
 }
 
-/// Raw SubRip, for the TVs that ask for it — Samsung reaches this through the
-/// `CaptionInfo.sec` header, LG and Panasonic through `pv:subtitleFileUri`.
+/// SubRip for televisions. An SRT sidecar is streamed verbatim; an ASS/SSA sidecar
+/// is converted to SRT on the fly. Samsung reaches this through the `CaptionInfo.sec`
+/// header, LG and Panasonic through `pv:subtitleFileUri`.
 pub async fn serve_subtitle<D: DatabaseManager>(
     State(state): State<AppState<D>>,
     Path(id): Path<String>,
     Query(query): Query<SubtitleQuery>,
 ) -> Result<Response, AppError> {
-    let srt_path = resolve_srt_path(&state, &id, &query).await?;
-
-    let file = tokio::fs::OpenOptions::new()
-        .read(true)
-        .write(false)
-        .open(&srt_path)
-        .await
-        .map_err(AppError::Io)?;
-
-    let stream = tokio_util::io::ReaderStream::new(file);
-    let body = Body::from_stream(stream);
-
-    Response::builder()
-        .header(header::CONTENT_TYPE, "text/srt")
-        .body(body)
-        .map_err(|_| AppError::NotFound)
+    let track = resolve_subtitle_track(&state, &id, &query).await?;
+    match track.format {
+        crate::media::subtitles::SubtitleFormat::Srt => {
+            let file = tokio::fs::OpenOptions::new()
+                .read(true)
+                .write(false)
+                .open(&track.path)
+                .await
+                .map_err(AppError::Io)?;
+            let stream = tokio_util::io::ReaderStream::new(file);
+            let body = Body::from_stream(stream);
+            Response::builder()
+                .header(header::CONTENT_TYPE, "text/srt")
+                .body(body)
+                .map_err(|_| AppError::NotFound)
+        }
+        crate::media::subtitles::SubtitleFormat::Ass
+        | crate::media::subtitles::SubtitleFormat::Ssa => {
+            let text = read_subtitle_text(&track.path).await?;
+            let srt = crate::web::subtitles::ass_to_srt(&text);
+            Response::builder()
+                .header(header::CONTENT_TYPE, "text/srt")
+                .body(Body::from(srt))
+                .map_err(|_| AppError::NotFound)
+        }
+    }
 }
 
-/// The same sidecar converted to WebVTT, which is the only caption format the browser
-/// `<track>` element accepts.
+/// The selected sidecar converted to WebVTT, which is the only caption format the
+/// browser `<track>` element accepts. SRT and ASS/SSA are both converted.
 pub async fn serve_subtitle_vtt<D: DatabaseManager>(
     State(state): State<AppState<D>>,
     Path(id): Path<String>,
     Query(query): Query<SubtitleQuery>,
 ) -> Result<Response, AppError> {
-    let srt_path = resolve_srt_path(&state, &id, &query).await?;
-
-    let metadata = tokio::fs::metadata(&srt_path).await.map_err(AppError::Io)?;
-    if metadata.len() > MAX_SUBTITLE_BYTES {
-        return Err(AppError::NotFound);
-    }
-
-    let raw = tokio::fs::read(&srt_path).await.map_err(AppError::Io)?;
-    // Sidecar SRTs are routinely CP1251 or Windows-1252 rather than UTF-8. Lossy decoding
-    // keeps every timing intact and mangles at worst a handful of accented characters,
-    // which beats refusing to show subtitles at all.
-    let vtt = crate::web::subtitles::srt_to_vtt(&String::from_utf8_lossy(&raw));
+    let track = resolve_subtitle_track(&state, &id, &query).await?;
+    let text = read_subtitle_text(&track.path).await?;
+    let vtt = match track.format {
+        crate::media::subtitles::SubtitleFormat::Srt => {
+            crate::web::subtitles::srt_to_vtt(&text)
+        }
+        crate::media::subtitles::SubtitleFormat::Ass
+        | crate::media::subtitles::SubtitleFormat::Ssa => {
+            crate::web::subtitles::ass_to_vtt(&text)
+        }
+    };
 
     Response::builder()
         .header(header::CONTENT_TYPE, "text/vtt; charset=utf-8")

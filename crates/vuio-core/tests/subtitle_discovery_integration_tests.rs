@@ -205,6 +205,83 @@ async fn tv_and_anime_episode_sidecars_are_matched_by_episode_identity() {
 }
 
 #[tokio::test]
+async fn ass_and_ssa_sidecars_are_converted_for_tvs_and_browsers() {
+    let temp = tempdir().expect("temp");
+    let media_root = temp.path().join("media");
+    tokio::fs::create_dir_all(&media_root)
+        .await
+        .expect("create media dir");
+    let root = std::fs::canonicalize(&media_root).expect("canonical root");
+    let video = root.join("Film.mkv");
+    write(&video, "video").await;
+    write(
+        &root.join("Film.ass"),
+        "[Script Info]\nTitle: Test\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,{\\i1}Hello{\\i0}, world\\Nline two\nComment: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,ignored\n",
+    )
+    .await;
+    write(
+        &root.join("Film.es.ssa"),
+        "[Events]\nFormat: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: Marked=0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hola\n",
+    )
+    .await;
+
+    let state = common::state_over(temp.path(), &root).await;
+    let files = common::scan_into(&state).await;
+    let id = files
+        .iter()
+        .find(|file| file.filename == "Film.mkv")
+        .and_then(|file| file.id)
+        .expect("film id");
+
+    let (status, body, _) = get(&state, &format!("/media/{id}/subtitles")).await;
+    assert_eq!(status, StatusCode::OK);
+    let listing: serde_json::Value = serde_json::from_slice(&body).expect("listing json");
+    let subtitles = listing["subtitles"].as_array().expect("subtitles array");
+    assert_eq!(subtitles.len(), 2, "{listing}");
+    let ass = subtitles
+        .iter()
+        .find(|entry| entry["format"] == "ass")
+        .expect("ass track");
+    let ssa = subtitles
+        .iter()
+        .find(|entry| entry["format"] == "ssa")
+        .expect("ssa track");
+    assert_eq!(ssa["language"], "es");
+
+    // Raw subtitle endpoint always serves SRT for TVs; ASS is converted.
+    let (status, body, content_type) = get(&state, &format!("/media/{id}/subtitle?lang=es")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(content_type
+        .as_deref()
+        .is_some_and(|value| value.starts_with("text/srt")));
+    let srt = String::from_utf8(body).expect("srt utf8");
+    assert_eq!(srt, "1\n00:00:01,000 --> 00:00:02,000\nHola\n");
+
+    let ass_index = ass["index"].as_u64().expect("ass index");
+    let (status, body, _) = get(&state, &format!("/media/{id}/subtitle?track={ass_index}")).await;
+    assert_eq!(status, StatusCode::OK);
+    let srt = String::from_utf8(body).expect("srt utf8");
+    assert!(srt.contains("1\n00:00:01,000 --> 00:00:02,500\nHello, world\nline two\n"));
+    assert!(!srt.contains("Dialogue:"));
+    assert!(!srt.contains("{\\i1}"));
+    assert!(!srt.contains("ignored"));
+
+    let (status, body, content_type) = get(
+        &state,
+        &format!("/media/{id}/subtitle.vtt?track={ass_index}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(content_type
+        .as_deref()
+        .is_some_and(|value| value.starts_with("text/vtt")));
+    let vtt = String::from_utf8(body).expect("vtt utf8");
+    assert!(vtt.starts_with("WEBVTT"));
+    assert!(vtt.contains("00:00:01.000 --> 00:00:02.500"));
+    assert!(vtt.contains("Hello, world\nline two"));
+}
+
+#[tokio::test]
 async fn single_video_folder_links_all_generic_and_subfolder_subtitles() {
     let temp = tempdir().expect("temp");
     let media_root = temp.path().join("media");

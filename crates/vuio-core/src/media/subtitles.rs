@@ -186,11 +186,42 @@ impl FolderFlags {
     }
 }
 
+/// Sidecar subtitle container format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SubtitleFormat {
+    /// SubRip (`.srt`).
+    Srt,
+    /// Advanced SubStation Alpha (`.ass`).
+    Ass,
+    /// SubStation Alpha (`.ssa`).
+    Ssa,
+}
+
+impl SubtitleFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Srt => "srt",
+            Self::Ass => "ass",
+            Self::Ssa => "ssa",
+        }
+    }
+
+    fn rank(self) -> u8 {
+        match self {
+            Self::Srt => 0,
+            Self::Ass => 1,
+            Self::Ssa => 2,
+        }
+    }
+}
+
 /// One discovered sidecar subtitle.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SubtitleTrack {
-    /// Location of the sidecar `.srt` file on disk.
+    /// Location of the sidecar file on disk.
     pub path: PathBuf,
+    /// Container format of the sidecar.
+    pub format: SubtitleFormat,
     /// Canonical lower-case language tag (`en`, `pt-br`, …), when the name or
     /// a folder states one.
     pub language: Option<String>,
@@ -222,6 +253,7 @@ struct ParsedEpisode {
 #[derive(Debug, Clone)]
 struct CatalogFile {
     path: PathBuf,
+    format: SubtitleFormat,
     stem: String,
     stem_key: String,
     folder_language: Option<String>,
@@ -285,7 +317,7 @@ async fn inspect_entry(entry: tokio::fs::DirEntry) -> Option<EntryInfo> {
             .is_ok_and(|metadata| metadata.len() > 0),
         None => false,
     };
-    let is_subtitle = has_content && is_srt_file_name(&name);
+    let is_subtitle = has_content && subtitle_format_for_name(&name).is_some();
     let is_media = has_content && is_audio_video_file_name(&name);
     Some(EntryInfo {
         name,
@@ -314,11 +346,13 @@ fn catalog_file(
     if !entry.is_subtitle {
         return None;
     }
+    let format = subtitle_format_for_name(&entry.name)?;
     let stem = Path::new(&entry.name).file_stem()?.to_str()?.to_owned();
     let stem_key = fold_name(&stem);
     let episode = parse_episode(&stem);
     Some(CatalogFile {
         path: entry.path.clone(),
+        format,
         stem,
         stem_key,
         folder_language: language,
@@ -599,6 +633,7 @@ impl DirectorySubtitles {
             };
             let track = SubtitleTrack {
                 path: file.path.clone(),
+                format: file.format,
                 language: language.clone(),
                 label,
                 forced: flags.forced,
@@ -620,6 +655,7 @@ impl DirectorySubtitles {
                     flags.count(),
                     track.hearing_impaired,
                     !raw_exact,
+                    file.format.rank(),
                     file.path.clone(),
                 ),
                 track,
@@ -707,11 +743,17 @@ pub fn select_subtitle<'a>(
     tracks.first()
 }
 
-/// Whether a path is a `.srt` sidecar (case-insensitive extension).
+/// Whether a path is a supported sidecar subtitle (`.srt`, `.ass` or `.ssa`,
+/// case-insensitive extension).
 pub fn is_subtitle_path(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("srt"))
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "srt" | "ass" | "ssa"
+            )
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -831,11 +873,17 @@ fn is_subtitle_directory_name(name: &str) -> bool {
         .any(|token| matches!(token, "subs" | "subtitles" | "subtitle" | "srt" | "captions" | "caption" | "cc"))
 }
 
-fn is_srt_file_name(name: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("srt"))
+fn subtitle_format_for_name(name: &str) -> Option<SubtitleFormat> {
+    let extension = Path::new(name).extension().and_then(|value| value.to_str())?;
+    if extension.eq_ignore_ascii_case("srt") {
+        Some(SubtitleFormat::Srt)
+    } else if extension.eq_ignore_ascii_case("ass") {
+        Some(SubtitleFormat::Ass)
+    } else if extension.eq_ignore_ascii_case("ssa") {
+        Some(SubtitleFormat::Ssa)
+    } else {
+        None
+    }
 }
 
 fn fold_name(value: &str) -> String {
@@ -1558,12 +1606,45 @@ mod tests {
         write(&root.join("Movie.2024.srt"), "1").await;
         write(&root.join("Movie.en.unknown.srt"), "1").await;
         write(&root.join("Movie.vtt"), "1").await;
-        write(&root.join("Movie.ass"), "1").await;
+        write(&root.join("Movie.sub"), "1").await;
         write(&root.join(".Movie.srt"), "1").await;
         write(&root.join("._Movie.srt"), "1").await;
         write(&root.join("Movie.en.srt"), "").await;
 
         assert!(discover_subtitles(&media).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ass_and_ssa_sidecars_are_discovered_with_their_format() {
+        let temp = tempdir().expect("temp");
+        let root = temp.path();
+        let media = root.join("Movie.mkv");
+        write(&media, "video").await;
+        write(&root.join("Movie.srt"), "1").await;
+        write(&root.join("Movie.ass"), "2").await;
+        write(&root.join("Movie.en.ass"), "3").await;
+        write(&root.join("Movie.en.ssa"), "4").await;
+        write(&root.join("Subs/Movie.es.SSA"), "5").await;
+        // A second video disables single-media fallback, so only named
+        // matches count.
+        write(&root.join("Other.mkv"), "video").await;
+
+        let tracks = discover_subtitles(&media).await;
+        let find = |name: &str| {
+            tracks
+                .iter()
+                .find(|track| track.path.file_name().and_then(|n| n.to_str()) == Some(name))
+                .unwrap_or_else(|| panic!("missing {name}: {tracks:?}"))
+        };
+        assert_eq!(find("Movie.srt").format, SubtitleFormat::Srt);
+        assert_eq!(find("Movie.ass").format, SubtitleFormat::Ass);
+        assert_eq!(find("Movie.en.ass").format, SubtitleFormat::Ass);
+        assert_eq!(find("Movie.en.ssa").format, SubtitleFormat::Ssa);
+        assert_eq!(find("Movie.es.SSA").format, SubtitleFormat::Ssa);
+        assert_eq!(find("Movie.en.ssa").language.as_deref(), Some("en"));
+        assert_eq!(find("Movie.es.SSA").language.as_deref(), Some("es"));
+        // SRT wins the default when both are otherwise equivalent.
+        assert_eq!(tracks[0].format, SubtitleFormat::Srt);
     }
 
     #[tokio::test]
