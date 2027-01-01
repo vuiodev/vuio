@@ -21,16 +21,16 @@ async fn run() -> anyhow::Result<()> {
         .install_default()
         .expect("Failed to install rustls crypto provider");
 
-    let (runtime, update) = match cli::Command::parse_env()? {
+    let runtime = match cli::Command::parse_env()? {
+        // Neither the updater nor the proxy owns a listener or a database, so
+        // they run before the runtime starts.
+        cli::Command::Update => return update::update_binary().await,
         // The proxy owns no listener and no database, so it neither starts the
         // runtime nor waits for a shutdown signal: it ends when its client
         // closes the pipe.
         cli::Command::Mcp(options) => return mcp::run(options).await,
-        cli::Command::Serve { runtime, update } => (runtime, update),
+        cli::Command::Serve { runtime } => runtime,
     };
-    if update {
-        return update::update_binary().await;
-    }
     // The handle owns shutdown now, so the signal path no longer needs a
     // cancellation token threaded in from outside.
     let handle = vuio_core::Runtime::start(runtime);

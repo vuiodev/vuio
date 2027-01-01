@@ -3,10 +3,9 @@ use vuio_core::RuntimeOptions;
 
 pub enum Command {
     /// Run the media server, which is what the bare invocation does.
-    Serve {
-        runtime: RuntimeOptions,
-        update: bool,
-    },
+    Serve { runtime: RuntimeOptions },
+    /// Update the binary to the latest release from GitHub.
+    Update,
     /// Speak MCP over stdio on behalf of a running server.
     Mcp(crate::mcp::Options),
 }
@@ -15,17 +14,24 @@ impl Command {
     pub fn parse_env() -> anyhow::Result<Self> {
         let args = Args::parse();
 
-        if let Some(Subcommands::Mcp {
-            url,
-            token,
-            token_file,
-        }) = args.command
-        {
-            return Ok(Self::Mcp(crate::mcp::Options {
+        match args.command {
+            Some(Subcommands::Update) => return Ok(Self::Update),
+            Some(Subcommands::Mcp {
                 url,
                 token,
                 token_file,
-            }));
+            }) => {
+                return Ok(Self::Mcp(crate::mcp::Options {
+                    url,
+                    token,
+                    token_file,
+                }));
+            }
+            None => {}
+        }
+
+        if args.update {
+            return Ok(Self::Update);
         }
 
         let mut runtime = RuntimeOptions::new()
@@ -55,17 +61,14 @@ impl Command {
             runtime = runtime.media_dir(directory);
         }
 
-        Ok(Self::Serve {
-            runtime,
-            update: args.update,
-        })
+        Ok(Self::Serve { runtime })
     }
 }
 
 const DEFAULT_SERVER_NAME: &str = "VuIO Server";
 
-/// `vuio [MEDIA_DIR] [OPTIONS]` runs the server; `vuio mcp` is the one
-/// subcommand.
+/// `vuio [MEDIA_DIR] [OPTIONS]` runs the server; `vuio update` and `vuio mcp`
+/// are the subcommands.
 ///
 /// `args_conflicts_with_subcommands` is what keeps the bare form working: the
 /// positional media directory and a subcommand cannot both be present, so clap
@@ -112,6 +115,8 @@ struct Args {
 
 #[derive(Subcommand, Debug)]
 enum Subcommands {
+    /// Update the binary to the latest version from GitHub.
+    Update,
     /// Bridge an MCP client that speaks stdio to a running VuIO server.
     ///
     /// Reads JSON-RPC on stdin, forwards it to the server's /mcp endpoint, and
@@ -161,6 +166,17 @@ mod tests {
         let args = Args::try_parse_from(["vuio"]).unwrap();
         assert!(args.command.is_none());
         assert!(args.media_dir.is_none());
+    }
+
+    #[test]
+    fn the_update_subcommand_and_flag_both_request_an_update() {
+        let args = Args::try_parse_from(["vuio", "update"]).unwrap();
+        assert!(matches!(args.command, Some(Subcommands::Update)));
+        assert!(args.media_dir.is_none());
+
+        let args = Args::try_parse_from(["vuio", "--update"]).unwrap();
+        assert!(args.command.is_none());
+        assert!(args.update);
     }
 
     #[test]
