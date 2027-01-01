@@ -127,6 +127,7 @@ A container is configured via environment variables. In Docker environments, the
 | `VUIO_WATCH_CHANGES` | `true` | Monitor file system changes in real time |
 | `VUIO_CLEANUP_DELETED` | `true` | Automatically remove deleted files from database |
 | `VUIO_SCAN_PLAYLISTS` | `true` | Auto-import M3U/M3U8 and PLS playlists |
+| `VUIO_SUBTITLES` | `true` | Discover, advertise and serve external sidecar subtitles (`.srt`, `.ass`, `.ssa`). Set to `false` to disable subtitles completely; `VUIO_SUBTITLES_ENABLED` is accepted as an alias |
 | `VUIO_DB_PATH` | `/data/vuio.db` | SQLite database file location. Mount `/data`, or point this somewhere you do mount — playlists, radio stations and saved renderer credentials live here, and an unmounted path takes them with the container. |
 | `VUIO_DB_VACUUM` | `false` | Compact SQLite database index on startup |
 | `VUIO_DB_BACKUP` | `false` | Back up the index at startup, daily, and at shutdown |

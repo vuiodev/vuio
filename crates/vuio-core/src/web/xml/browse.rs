@@ -15,6 +15,7 @@ pub async fn generate_browse_response(
     let client = crate::web::client::CURRENT_CLIENT
         .try_with(|c| *c)
         .unwrap_or(crate::web::client::DlnaClientProfile::Standard);
+    let subtitles_enabled = state.current_config().media.subtitles_enabled;
 
     debug!(
         "Generating browse response for object_id: '{}', {} subdirs, {} files, client: {:?}",
@@ -105,7 +106,7 @@ pub async fn generate_browse_response(
 
             let upnp_class = get_upnp_class(&file.mime_type);
 
-            let has_srt = file.subtitle_available;
+            let has_srt = subtitles_enabled && file.subtitle_available;
             let mut title = didl_display_title(file.title.as_deref(), &file.filename, client);
             if client.appends_dot_to_subtitled_title() && has_srt {
                 title.push('.');

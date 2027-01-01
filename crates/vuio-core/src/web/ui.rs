@@ -278,6 +278,7 @@ pub async fn media_page_handler<D: DatabaseManager + 'static>(
     // Uncertain matches stay out of the listing; they are reviewed in the Admin
     // tab rather than shown as though they were the file's real title.
     let min_confidence = state.current_config().mediainfo.min_confidence;
+    let subtitles_enabled = state.current_config().media.subtitles_enabled;
     let response = state
         .database
         .clone()
@@ -311,7 +312,7 @@ pub async fn media_page_handler<D: DatabaseManager + 'static>(
                     output.push(b',');
                 }
                 let overlay = file.id().and_then(|id| overlays.get(&id));
-                write_web_media_file(&mut output, &file, overlay)?;
+                write_web_media_file(&mut output, &file, overlay, subtitles_enabled)?;
                 last_id = file.id();
                 emitted += 1;
                 Ok(())
@@ -412,6 +413,7 @@ pub async fn browse_handler<D: DatabaseManager + 'static>(
         .map(|parent| parent.to_string_lossy().into_owned());
     let canonical_parent = canonical.to_string_lossy().into_owned();
     let min_confidence = state.current_config().mediainfo.min_confidence;
+    let subtitles_enabled = state.current_config().media.subtitles_enabled;
 
     let response = state
         .database
@@ -479,7 +481,7 @@ pub async fn browse_handler<D: DatabaseManager + 'static>(
                     output.push(b',');
                 }
                 let overlay = file.id().and_then(|id| overlays.get(&id));
-                write_web_media_file(&mut output, &file, overlay)?;
+                write_web_media_file(&mut output, &file, overlay, subtitles_enabled)?;
                 emitted += 1;
                 Ok(())
             })?;
@@ -572,6 +574,7 @@ fn write_web_media_file(
     output: &mut Vec<u8>,
     file: &impl MediaFileView,
     overlay: Option<&crate::database::MediaInfoOverlay>,
+    subtitles_enabled: bool,
 ) -> anyhow::Result<()> {
     let mime_type = file.mime_type();
     let category = if mime_type == "audio/radio" {
@@ -609,7 +612,7 @@ fn write_web_media_file(
     output.extend_from_slice(b",\"mime\":");
     serde_json::to_writer(&mut *output, mime_type)?;
     output.extend_from_slice(b",\"subs\":");
-    output.extend_from_slice(if file.subtitle_available() {
+    output.extend_from_slice(if subtitles_enabled && file.subtitle_available() {
         b"true".as_slice()
     } else {
         b"false".as_slice()

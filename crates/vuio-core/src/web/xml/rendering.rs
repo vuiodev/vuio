@@ -147,6 +147,7 @@ pub struct BrowseRenderContext {
     pub server_ip: String,
     pub server_port: u16,
     pub autoplay_enabled: bool,
+    pub subtitles_enabled: bool,
     pub update_id: u32,
     pub bookmarks: HashMap<i64, u32>,
     /// Whether, and how, to offer a decoded alternative for AC-3/DTS items.
@@ -471,7 +472,7 @@ pub(super) fn write_media_view<W: std::fmt::Write, V: MediaFileView>(
     };
     let mime = file.mime_type();
     let is_radio = mime == "audio/radio";
-    let has_srt = file.subtitle_available();
+    let has_srt = context.subtitles_enabled && file.subtitle_available();
     let title = didl_display_title(file.title(), file.filename(), context.client);
     write!(
         output,

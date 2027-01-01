@@ -45,10 +45,12 @@ pub(crate) async fn extract_stream_info(
     Ok(())
 }
 
-/// Records written without a tag reader carry version 0, so enabling the
-/// feature later re-reads them on the next scan.
+/// Records written without a tag reader carry an earlier version than the
+/// metadata build too, so enabling the feature later re-reads them on the next
+/// scan. Bumping it also refreshes the subtitle flag after sidecar discovery
+/// changes.
 #[cfg(not(feature = "metadata"))]
-pub(crate) const TAGS_VERSION: u32 = 0;
+pub(crate) const TAGS_VERSION: u32 = 2;
 
 #[cfg(test)]
 mod tests;

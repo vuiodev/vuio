@@ -99,7 +99,7 @@ configuration file actually writes. Backs the dashboard's Admin tab.
       "read_only_reason": null,
       "auth_enabled": false,
       "is_docker": false,
-      "version": "0.0.57",
+      "version": "0.0.58",
       // Where the server is actually accepting, which is what every advertised URL uses.
       "bound_addr": "0.0.0.0:8080",
       "desired_addr": null,
@@ -262,20 +262,46 @@ an episode a poster at all.
 * **Response**: `200 OK` with the image, or `404 Not Found` when no source has one.
 * Also advertised to DLNA clients as `upnp:albumArtURI`.
 
+### List Subtitles
+Lists every sidecar subtitle (`.srt`, `.ass`, `.ssa`) discovered for a media file, best first.
+Subtitle files are matched beside the media (`Movie.srt`, `Movie.en.srt`,
+`Movie.pt-BR.forced.srt`, `Movie.en.ass`, `Movie.es.ssa`) and in common subtitle subfolders
+(`Subs/`, `Subtitles/`, `Sub/`, `SRT/`, `Captions/`, localized names and language-named
+folders), including nested folders. When a folder holds a single media file, every subtitle
+in that folder and its subfolders is linked to it even if the name does not repeat the media
+stem. TV and anime releases also match by episode identity (`S01E01`, `1x01`,
+`Season 1 Episode 1`, `Title - 01`, `01.en.srt`) across differing release tags and group
+tags. Matching is case-insensitive and Unicode-normalized, and ignores empty files,
+AppleDouble files and (in multi-media folders) unrelated subtitle names. When both SRT and
+ASS/SSA exist equally, SRT is preferred as the default.
+
+* **Endpoint**: `GET /media/{id}/subtitles`
+* **Response**: `200 OK`, JSON:
+  ```json
+  {"subtitles":[{"index":0,"format":"srt","language":"en","label":"English","forced":false,"hearing_impaired":false,"default":true,"url":"/media/1/subtitle?track=0","vtt_url":"/media/1/subtitle.vtt?track=0"}]}
+  ```
+
 ### Serve Subtitles
-Serves the sidecar subtitle track (`<media basename>.srt`) if one exists, in either of two
-formats. Both return `404 Not Found` when there is no sidecar file.
+Serves the preferred sidecar subtitle, or a selected one via `?track={index}` from the listing
+above or `?lang={code}` (`en` also matches `en-us`), in either of two formats. Both return
+`404 Not Found` when no matching sidecar exists.
 
 * **Endpoint**: `GET /media/{id}/subtitle`
-* **Response**: `200 OK`, `Content-Type: text/srt` — the file verbatim. This is what DLNA
-  renderers consume (Samsung and Philips via the `CaptionInfo.sec` response header and
-  `sec:CaptionInfoEx`, LG and Panasonic via `pv:subtitleFileUri`, and other recognised
-  televisions via a `http-get:*:text/srt:*` `<res>`).
+* **Response**: `200 OK` — for televisions and other generic DLNA renderers,
+  `Content-Type: text/srt`: SRT is streamed verbatim; ASS/SSA is converted to SRT on the
+  fly (style overrides stripped, `\N`/`\n` line breaks preserved, commas retained, vector
+  drawing events skipped). This is what DLNA renderers consume (Samsung and Philips via the
+  `CaptionInfo.sec` response header and `sec:CaptionInfoEx`, LG and Panasonic via
+  `pv:subtitleFileUri`, and other recognised televisions via a `http-get:*:text/srt:*`
+  `<res>`). For VLC clients (`VLC/...` / `LibVLC/...` User-Agent, desktop and mobile), the
+  original sidecar is streamed unchanged with `Content-Type: text/x-ass` or `text/x-ssa`, so
+  VLC renders the full ASS/SSA styling itself.
 
 * **Endpoint**: `GET /media/{id}/subtitle.vtt`
-* **Response**: `200 OK`, `Content-Type: text/vtt; charset=utf-8` — the same file converted to
-  WebVTT on the fly. Browsers' `<track>` element accepts WebVTT only, so this is the endpoint
-  the dashboard player uses. Non-UTF-8 sidecars are decoded lossily.
+* **Response**: `200 OK`, `Content-Type: text/vtt; charset=utf-8` — SRT converted to WebVTT
+  or ASS/SSA converted to plain text cues and then WebVTT on the fly. Browsers' `<track>`
+  element accepts WebVTT only, so this is the endpoint the dashboard player uses. Non-UTF-8
+  sidecars (including UTF-16 BOMs) are decoded safely.
 
 ---
 

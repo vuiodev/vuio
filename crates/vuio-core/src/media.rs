@@ -92,6 +92,7 @@ mod policy;
 pub mod remux;
 mod result;
 mod scanner;
+pub mod subtitles;
 #[cfg(feature = "transcode")]
 pub mod transcode;
 

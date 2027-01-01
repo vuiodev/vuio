@@ -119,6 +119,7 @@ pub(crate) async fn tool_browse_folder<D: DatabaseManager + 'static>(
     let canonical = canonical_media_path(state, path_str).await?;
     let origin = server_origin(state);
     let min_confidence = state.current_config().mediainfo.min_confidence;
+    let subtitles_enabled = state.current_config().media.subtitles_enabled;
 
     let query = MediaFileQuery::Directory {
         path: canonical.clone(),
@@ -174,7 +175,12 @@ pub(crate) async fn tool_browse_folder<D: DatabaseManager + 'static>(
             let mut files = Vec::new();
             let summary = session.visit_files(&query, file_offset, file_limit, |file| {
                 let overlay = file.id().and_then(|id| overlays.get(&id));
-                files.push(media_file_view_to_json(&file, &origin, overlay));
+                files.push(media_file_view_to_json(
+                    &file,
+                    &origin,
+                    overlay,
+                    subtitles_enabled,
+                ));
                 Ok(())
             })?;
             Ok((directories, files, directory_count + summary.matched))
@@ -203,6 +209,7 @@ pub(crate) async fn tool_get_media_info<D: DatabaseManager + 'static>(
 
     let origin = server_origin(state);
     let min_confidence = state.current_config().mediainfo.min_confidence;
+    let subtitles_enabled = state.current_config().media.subtitles_enabled;
     let file = state
         .database
         .clone()
@@ -216,6 +223,7 @@ pub(crate) async fn tool_get_media_info<D: DatabaseManager + 'static>(
                     &file,
                     &origin,
                     overlays.get(&file_id),
+                    subtitles_enabled,
                 ));
                 Ok(())
             })?;
@@ -333,13 +341,19 @@ pub(crate) async fn tool_find_music<D: DatabaseManager + 'static>(
 
     let limit = requested_limit(args, 200);
     let origin = server_origin(state);
+    let subtitles_enabled = state.current_config().media.subtitles_enabled;
     let files = state
         .database
         .clone()
         .read(move |session| {
             let mut page = Vec::new();
             session.visit_files(&query, 0, limit, |file| {
-                page.push(media_file_view_to_json(&file, &origin, None));
+                page.push(media_file_view_to_json(
+                    &file,
+                    &origin,
+                    None,
+                    subtitles_enabled,
+                ));
                 Ok(())
             })?;
             Ok(page)
@@ -517,8 +531,10 @@ pub(crate) fn media_file_view_to_json(
     f: &impl MediaFileView,
     origin: &str,
     overlay: Option<&MediaInfoOverlay>,
+    subtitles_enabled: bool,
 ) -> serde_json::Value {
     let id = f.id().unwrap_or_default();
+    let has_subtitles = subtitles_enabled && f.subtitle_available();
     let mut value = serde_json::json!({
         "id": id,
         "filename": f.filename(),
@@ -541,13 +557,11 @@ pub(crate) fn media_file_view_to_json(
         "channels": f.channels(),
         "bits_per_sample": f.bits_per_sample(),
         "bit_rate": f.bit_rate(),
-        "subtitle_available": f.subtitle_available(),
+        "subtitle_available": has_subtitles,
         "modified_at": f.modified_secs(),
         "stream_url": stream_url(f, origin),
         "cover_url": format!("{origin}/media/{id}/cover"),
-        "subtitle_url": f
-            .subtitle_available()
-            .then(|| format!("{origin}/media/{id}/subtitle.vtt")),
+        "subtitle_url": has_subtitles.then(|| format!("{origin}/media/{id}/subtitle.vtt")),
     });
 
     // What an online provider said about the file, kept separate from what the
@@ -630,6 +644,7 @@ async fn read_media_page<D: DatabaseManager + 'static>(
 ) -> Result<(Vec<serde_json::Value>, usize), String> {
     let origin = server_origin(state);
     let min_confidence = state.current_config().mediainfo.min_confidence;
+    let subtitles_enabled = state.current_config().media.subtitles_enabled;
     state
         .database
         .clone()
@@ -651,7 +666,12 @@ async fn read_media_page<D: DatabaseManager + 'static>(
             let mut page = Vec::with_capacity(limit);
             let summary = session.visit_files(&query, offset, limit, |file| {
                 let overlay = file.id().and_then(|id| overlays.get(&id));
-                page.push(media_file_view_to_json(&file, &origin, overlay));
+                page.push(media_file_view_to_json(
+                    &file,
+                    &origin,
+                    overlay,
+                    subtitles_enabled,
+                ));
                 Ok(())
             })?;
             Ok((page, summary.matched))
@@ -674,6 +694,7 @@ pub(crate) async fn query_media_page<D: DatabaseManager + 'static>(
     };
     let origin = server_origin(state);
     let min_confidence = state.current_config().mediainfo.min_confidence;
+    let subtitles_enabled = state.current_config().media.subtitles_enabled;
     let fetch_limit = limit.saturating_add(1);
     let mut files = state
         .database
@@ -696,7 +717,12 @@ pub(crate) async fn query_media_page<D: DatabaseManager + 'static>(
             let mut page = Vec::with_capacity(fetch_limit);
             session.visit_files(&query, 0, fetch_limit, |file| {
                 let overlay = file.id().and_then(|id| overlays.get(&id));
-                page.push(media_file_view_to_json(&file, &origin, overlay));
+                page.push(media_file_view_to_json(
+                    &file,
+                    &origin,
+                    overlay,
+                    subtitles_enabled,
+                ));
                 Ok(())
             })?;
             Ok(page)

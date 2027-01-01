@@ -126,10 +126,7 @@ impl ScanPolicy {
             || self.allows_playlist(path)
             || (self.contains(path)
                 && !self.is_excluded(path)
-                && path
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("srt")))
+                && crate::media::subtitles::is_subtitle_path(path))
     }
 
     fn is_excluded(&self, path: &Path) -> bool {

@@ -65,6 +65,7 @@ services:
       - VUIO_SCAN_ON_STARTUP=true
       - VUIO_WATCH_CHANGES=true
       - VUIO_CLEANUP_DELETED=true
+      # - VUIO_SUBTITLES=true  # Set to false to disable sidecar subtitles completely
       
       # Network Configuration
       - VUIO_MULTICAST_TTL=4

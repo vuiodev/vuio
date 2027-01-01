@@ -79,40 +79,66 @@ impl Default for ApplicationStats {
     }
 }
 
-pub(in crate::lifecycle) fn is_srt_path(path: &std::path::Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("srt"))
-}
-
-pub(in crate::lifecycle) async fn update_subtitle_index<D: DatabaseManager + 'static>(
-    subtitle_path: &std::path::Path,
-    available: bool,
+/// Recompute subtitle availability for the media files a subtitle change can
+/// affect, using the same discovery the scanner uses. Handles names, language
+/// tags, subtitle subfolders and batches of multiple sidecars without touching
+/// any other column on the media row.
+pub(in crate::lifecycle) async fn refresh_subtitles_for_path<D: DatabaseManager + 'static>(
+    path: &std::path::Path,
+    is_directory: bool,
     app_state: &AppState<D>,
 ) -> anyhow::Result<bool> {
-    let Some(parent) = subtitle_path.parent() else {
-        return Ok(false);
-    };
-    let subtitle_stem = subtitle_path.file_stem();
-    let mut changed = Vec::new();
-    for file in app_state.database.get_files_in_directory(parent).await? {
-        if file.path.file_stem() == subtitle_stem && file.subtitle_available != available {
-            if let Some(id) = file.id {
-                changed.push(id);
+    let directories = media::subtitles::media_directories_for_subtitle_path(path, is_directory);
+    let mut to_enable = Vec::new();
+    let mut to_disable = Vec::new();
+    for affected in directories {
+        // Event paths can use the uncanonicalised spelling (`/var` against
+        // `/private/var` on macOS); the rows are stored under the canonical one.
+        let directory = tokio::fs::canonicalize(&affected.path)
+            .await
+            .unwrap_or(affected.path);
+        let catalog = media::subtitles::DirectorySubtitles::load(&directory).await;
+        if affected.requires_single_media && !catalog.has_single_root_media() {
+            continue;
+        }
+        let Ok(files) = app_state.database.get_files_in_directory(&directory).await else {
+            continue;
+        };
+        if files.is_empty() {
+            continue;
+        }
+        for file in files {
+            let Some(id) = file.id else {
+                continue;
+            };
+            let available = catalog.has_subtitles(&file.path);
+            if file.subtitle_available != available {
+                if available {
+                    to_enable.push(id);
+                } else {
+                    to_disable.push(id);
+                }
             }
         }
     }
-    if changed.is_empty() {
+    let mut changed = false;
+    if !to_enable.is_empty() {
+        changed |= app_state
+            .database
+            .set_subtitle_available(&to_enable, true)
+            .await?
+            > 0;
+    }
+    if !to_disable.is_empty() {
+        changed |= app_state
+            .database
+            .set_subtitle_available(&to_disable, false)
+            .await?
+            > 0;
+    }
+    if !changed {
         return Ok(false);
     }
-    // One column, by id. Writing the whole record back would have taken the
-    // empty `extra_tags` of a record read from the database for the truth and
-    // deleted every tag the file really has — over a sidecar appearing, which
-    // says nothing about the media file at all.
-    app_state
-        .database
-        .set_subtitle_available(&changed, available)
-        .await?;
     increment_content_update_id(app_state).await;
     Ok(true)
 }
@@ -221,12 +247,13 @@ pub(in crate::lifecycle) async fn handle_file_system_event<D: DatabaseManager + 
             let Some(policy) = policy else {
                 return Ok(());
             };
-            if is_srt_path(&path) {
-                update_subtitle_index(&path, true, app_state).await?;
+            if media::subtitles::is_subtitle_path(&path) {
+                refresh_subtitles_for_path(&path, false, app_state).await?;
                 return Ok(());
             }
             // Check if this is a directory or a file
             if path.is_dir() {
+                refresh_subtitles_for_path(&path, true, app_state).await?;
                 if !policy.recursive || path == policy.root {
                     return Ok(());
                 }
@@ -294,8 +321,8 @@ pub(in crate::lifecycle) async fn handle_file_system_event<D: DatabaseManager + 
             let Some(policy) = policy else {
                 return Ok(());
             };
-            if is_srt_path(&path) {
-                update_subtitle_index(&path, true, app_state).await?;
+            if media::subtitles::is_subtitle_path(&path) {
+                refresh_subtitles_for_path(&path, false, app_state).await?;
                 return Ok(());
             }
             info!("Media file modified: {}", path.display());
@@ -347,23 +374,30 @@ pub(in crate::lifecycle) async fn handle_file_system_event<D: DatabaseManager + 
         }
 
         FileSystemEvent::Deleted { path, is_directory } => {
-            if is_srt_path(&path) {
-                update_subtitle_index(&path, false, app_state).await?;
+            if media::subtitles::is_subtitle_path(&path) {
+                refresh_subtitles_for_path(&path, false, app_state).await?;
                 return Ok(());
             }
             info!("Path deleted: {}", path.display());
             remove_indexed_path(&path, is_directory, app_state).await?;
+            if is_directory != Some(false) {
+                refresh_subtitles_for_path(&path, true, app_state).await?;
+            }
         }
 
         FileSystemEvent::Renamed { from, to } => {
-            if is_srt_path(&from) || is_srt_path(&to) {
-                if is_srt_path(&from) {
-                    update_subtitle_index(&from, false, app_state).await?;
+            if media::subtitles::is_subtitle_path(&from) || media::subtitles::is_subtitle_path(&to) {
+                if media::subtitles::is_subtitle_path(&from) {
+                    refresh_subtitles_for_path(&from, false, app_state).await?;
                 }
-                if is_srt_path(&to) {
-                    update_subtitle_index(&to, true, app_state).await?;
+                if media::subtitles::is_subtitle_path(&to) {
+                    refresh_subtitles_for_path(&to, false, app_state).await?;
                 }
                 return Ok(());
+            }
+            if to.is_dir() {
+                refresh_subtitles_for_path(&from, true, app_state).await?;
+                refresh_subtitles_for_path(&to, true, app_state).await?;
             }
             info!("Path renamed: {} -> {}", from.display(), to.display());
 
@@ -1228,6 +1262,145 @@ mod tests {
             tags.iter().any(|(key, value)| key == "Mood" && value == "wry"),
             "nor must its removal, got {tags:?}"
         );
+    }
+
+    /// Subtitle sidecars in language-tagged names and subtitle subfolders
+    /// update the media flag just like `<name>.srt` beside the file, and
+    /// deleting one sidecar does not clear the flag while another remains.
+    #[tokio::test]
+    async fn subtitle_events_in_subfolders_recompute_the_flag() {
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let root = std::fs::canonicalize(temp.path()).expect("canonical root");
+        let state = state_watching(&root).await;
+
+        let track = root.join("episode.aiff");
+        std::fs::write(&track, b"audio").expect("write track");
+        handle_file_system_event(FileSystemEvent::Created(track.clone()), &state)
+            .await
+            .expect("created");
+        let indexed = state
+            .database
+            .get_file_by_path(&track)
+            .await
+            .expect("query")
+            .expect("indexed");
+        assert!(!indexed.subtitle_available);
+
+        // A nested sidecar appearing through its directory event.
+        let nested = root.join("Subs/English/episode.srt");
+        std::fs::create_dir_all(nested.parent().expect("parent")).expect("create subs dir");
+        std::fs::write(&nested, b"1\n").expect("write nested subtitle");
+        handle_file_system_event(
+            FileSystemEvent::Created(root.join("Subs")),
+            &state,
+        )
+        .await
+        .expect("subs directory created");
+        let indexed = state
+            .database
+            .get_file_by_path(&track)
+            .await
+            .expect("query")
+            .expect("indexed");
+        assert!(indexed.subtitle_available, "nested sidecar must be found");
+
+        // A second sidecar in the same folder; deleting it leaves the nested
+        // one in place, so the flag must stay set.
+        let sibling = root.join("episode.es.srt");
+        std::fs::write(&sibling, b"1\n").expect("write sibling subtitle");
+        handle_file_system_event(FileSystemEvent::Created(sibling.clone()), &state)
+            .await
+            .expect("sibling created");
+        std::fs::remove_file(&sibling).expect("remove sibling");
+        handle_file_system_event(
+            FileSystemEvent::Deleted {
+                path: sibling,
+                is_directory: Some(false),
+            },
+            &state,
+        )
+        .await
+        .expect("sibling deleted");
+        let indexed = state
+            .database
+            .get_file_by_path(&track)
+            .await
+            .expect("query")
+            .expect("indexed");
+        assert!(
+            indexed.subtitle_available,
+            "another sidecar still exists, so the flag must stay set"
+        );
+
+        // Removing the subtitle folder clears it.
+        std::fs::remove_dir_all(root.join("Subs")).expect("remove subs tree");
+        handle_file_system_event(
+            FileSystemEvent::Deleted {
+                path: root.join("Subs"),
+                is_directory: Some(true),
+            },
+            &state,
+        )
+        .await
+        .expect("subs directory deleted");
+        let indexed = state
+            .database
+            .get_file_by_path(&track)
+            .await
+            .expect("query")
+            .expect("indexed");
+        assert!(!indexed.subtitle_available);
+
+        // An arbitrary subfolder subtitle in a single-video folder is linked
+        // through the single-media fallback too.
+        let arbitrary = root.join("Random Folder/English.srt");
+        std::fs::create_dir_all(arbitrary.parent().expect("parent")).expect("create subfolder");
+        std::fs::write(&arbitrary, b"1\n").expect("write arbitrary subtitle");
+        handle_file_system_event(FileSystemEvent::Created(arbitrary.clone()), &state)
+            .await
+            .expect("arbitrary subtitle created");
+        let indexed = state
+            .database
+            .get_file_by_path(&track)
+            .await
+            .expect("query")
+            .expect("indexed");
+        assert!(
+            indexed.subtitle_available,
+            "a subtitle in an arbitrary subfolder belongs to the single media file"
+        );
+
+        // ASS/SSA sidecars are watched the same way as SRT.
+        std::fs::remove_file(&arbitrary).expect("remove arbitrary subtitle");
+        handle_file_system_event(
+            FileSystemEvent::Deleted {
+                path: arbitrary,
+                is_directory: Some(false),
+            },
+            &state,
+        )
+        .await
+        .expect("arbitrary subtitle deleted");
+        let indexed = state
+            .database
+            .get_file_by_path(&track)
+            .await
+            .expect("query")
+            .expect("indexed");
+        assert!(!indexed.subtitle_available);
+        let ass = root.join("episode.ass");
+        std::fs::write(&ass, b"[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\n")
+            .expect("write ass subtitle");
+        handle_file_system_event(FileSystemEvent::Created(ass), &state)
+            .await
+            .expect("ass subtitle created");
+        let indexed = state
+            .database
+            .get_file_by_path(&track)
+            .await
+            .expect("query")
+            .expect("indexed");
+        assert!(indexed.subtitle_available, "ASS sidecar must be detected");
     }
 
     /// Renaming a file keeps its identifier, so everything that references it

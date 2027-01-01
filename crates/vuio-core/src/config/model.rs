@@ -24,6 +24,10 @@ pub(super) fn default_scan_playlists() -> bool {
     true
 }
 
+pub(super) fn default_subtitles_enabled() -> bool {
+    true
+}
+
 /// How often to sweep every root regardless of what the watcher reported.
 ///
 /// Off by default (0): the watcher is authoritative, and a scheduled re-walk
@@ -550,6 +554,10 @@ pub struct MediaConfig {
     pub autoplay_enabled: bool,
     #[serde(default = "default_scan_playlists")]
     pub scan_playlists: bool,
+    /// Advertise and serve external sidecar subtitles. Turning this off hides
+    /// every subtitle advertisement and disables the subtitle endpoints.
+    #[serde(default = "default_subtitles_enabled")]
+    pub subtitles_enabled: bool,
     /// How long a library root that has gone offline keeps the rows it held. `0`
     /// keeps them indefinitely, as `0` disables the full rescan below; it used to
     /// mean the opposite, dropping a library the moment one `read_dir` failed.

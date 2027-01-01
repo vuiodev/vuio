@@ -1,4 +1,5 @@
 use super::policy::TraversalReport;
+use super::subtitles::DirectorySubtitles;
 use super::*;
 use crate::platform::filesystem::index_form;
 #[cfg(target_os = "windows")]
@@ -197,10 +198,41 @@ impl<D: DatabaseManager> MediaScanner<D> {
         result: &mut ScanResult,
         concurrency: usize,
     ) -> Result<()> {
-        let mut built = futures_util::stream::iter(paths.drain(..))
-            .map(|(path, existing)| async move {
-                let outcome = self.create_media_file_from_path(&path).await;
-                (path, existing, outcome)
+        let batch = std::mem::take(paths);
+        let mut directories = Vec::new();
+        let mut seen = HashSet::new();
+        for (path, _) in &batch {
+            if let Some(parent) = path.parent() {
+                if seen.insert(parent.to_path_buf()) {
+                    directories.push(parent.to_path_buf());
+                }
+            }
+        }
+        // One directory read serves every media file in this window, instead of
+        // re-reading the same folder and its subtitle subfolders per file.
+        let catalogs: Arc<HashMap<PathBuf, Arc<DirectorySubtitles>>> = Arc::new(
+            futures_util::stream::iter(directories)
+                .map(|directory| async move {
+                    let catalog = Arc::new(DirectorySubtitles::load(&directory).await);
+                    (directory, catalog)
+                })
+                .buffer_unordered(concurrency)
+                .collect()
+                .await,
+        );
+        let mut built = futures_util::stream::iter(batch)
+            .map(|(path, existing)| {
+                let catalogs = catalogs.clone();
+                async move {
+                    let catalog = path
+                        .parent()
+                        .and_then(|parent| catalogs.get(parent))
+                        .cloned();
+                    let outcome = self
+                        .create_media_file_from_path_with_catalog(&path, catalog.as_deref())
+                        .await;
+                    (path, existing, outcome)
+                }
             })
             .buffer_unordered(concurrency);
 
@@ -308,11 +340,15 @@ impl<D: DatabaseManager> MediaScanner<D> {
             .database_manager
             .get_files_in_directory(&canonical_dir)
             .await?;
+        let subtitles = DirectorySubtitles::load(&canonical_dir).await;
         let mut current_files = Vec::new();
         while let Some(entry) = entries.next_entry().await? {
             let path = entry.path();
             if effective_policy.allows_media(&path) && tokio::fs::metadata(&path).await?.is_file() {
-                current_files.push(self.create_media_file_from_path(&path).await?);
+                current_files.push(
+                    self.create_media_file_from_path_with_catalog(&path, Some(&subtitles))
+                        .await?,
+                );
             }
         }
         // A successful directory read is authoritative even when the last media
@@ -820,7 +856,24 @@ impl<D: DatabaseManager> MediaScanner<D> {
     /// subtitle flag — which a later scan then takes for up to date, because
     /// the fingerprint it committed says the file has already been read.
     pub async fn create_media_file_from_path(&self, path: &Path) -> Result<MediaFile> {
+        let catalog = match path.parent() {
+            Some(directory) => Some(DirectorySubtitles::load(directory).await),
+            None => None,
+        };
+        self.create_media_file_from_path_with_catalog(path, catalog.as_ref())
+            .await
+    }
+
+    async fn create_media_file_from_path_with_catalog(
+        &self,
+        path: &Path,
+        catalog: Option<&DirectorySubtitles>,
+    ) -> Result<MediaFile> {
         let metadata = tokio::fs::metadata(path).await?;
+        let subtitle_available = match catalog {
+            Some(catalog) => catalog.has_subtitles(path),
+            None => !super::subtitles::discover_subtitles(path).await.is_empty(),
+        };
         let filename = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -864,9 +917,7 @@ impl<D: DatabaseManager> MediaScanner<D> {
             // container will not parse — still counts as examined, or it would
             // be opened again on every scan for as long as it exists.
             tags_version: crate::platform::filesystem::TAGS_VERSION,
-            subtitle_available: tokio::fs::try_exists(path.with_extension("srt"))
-                .await
-                .unwrap_or(false),
+            subtitle_available,
             created_at: SystemTime::now(),
             updated_at: SystemTime::now(),
         };

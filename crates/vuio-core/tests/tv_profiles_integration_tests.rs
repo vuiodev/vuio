@@ -112,6 +112,14 @@ async fn seed_tv(
 }
 
 async fn browse_from(state: &AppState, peer: SocketAddr) -> String {
+    browse_from_with_user_agent(state, peer, "").await
+}
+
+async fn browse_from_with_user_agent(
+    state: &AppState,
+    peer: SocketAddr,
+    user_agent: &'static str,
+) -> String {
     let request = Request::builder()
         .method("POST")
         .uri("/control/ContentDirectory")
@@ -120,7 +128,7 @@ async fn browse_from(state: &AppState, peer: SocketAddr) -> String {
             "soapaction",
             "\"urn:schemas-upnp-org:service:ContentDirectory:1#Browse\"",
         )
-        .header(USER_AGENT, "")
+        .header(USER_AGENT, user_agent)
         .body(Body::from(browse_request()))
         .expect("build browse request");
     let response = create_router(state.clone())
@@ -142,11 +150,20 @@ async fn media_get_from(
     peer: SocketAddr,
     file_id: i64,
 ) -> axum::response::Response {
+    media_get_from_with_user_agent(state, peer, file_id, "").await
+}
+
+async fn media_get_from_with_user_agent(
+    state: &AppState,
+    peer: SocketAddr,
+    file_id: i64,
+    user_agent: &'static str,
+) -> axum::response::Response {
     let request = Request::builder()
         .method("GET")
         .uri(format!("/media/{file_id}"))
         .extension(ConnectInfo(peer))
-        .header(USER_AGENT, "")
+        .header(USER_AGENT, user_agent)
         .body(Body::empty())
         .expect("build media request");
     create_router(state.clone())
@@ -195,6 +212,67 @@ async fn discovered_philips_tv_gets_the_caption_handshake() {
             .and_then(|value| value.to_str().ok()),
         Some("video/x-matroska")
     );
+}
+
+#[tokio::test]
+async fn disabling_subtitles_hides_didl_captions_and_caption_info_headers() {
+    let temp = tempdir().expect("temporary directory");
+    let (state, file_id) = state_with_subtitled_film(&temp).await;
+    seed_tv(
+        &state,
+        "192.168.1.39",
+        "Samsung Electronics",
+        "UE49KS7000",
+        "AllShare1.0",
+        "Samsung TV DMR",
+        "Living Room",
+    )
+    .await;
+    let peer: SocketAddr = "192.168.1.39:50000".parse().unwrap();
+
+    let mut config = (*state.current_config()).clone();
+    config.media.subtitles_enabled = false;
+    state.live_config.store(std::sync::Arc::new(config));
+
+    let browse = browse_from(&state, peer).await;
+    assert!(browse.contains(&format!("/media/{file_id}")), "{browse}");
+    assert!(!browse.contains("CaptionInfoEx"), "{browse}");
+    assert!(!browse.contains("text/srt"), "{browse}");
+    assert!(!browse.contains("/subtitle"), "{browse}");
+
+    let media = media_get_from(&state, peer, file_id).await;
+    assert!(media.headers().get("captioninfo.sec").is_none());
+}
+
+#[tokio::test]
+async fn vlc_upnp_browser_is_offered_the_srt_resource() {
+    let temp = tempdir().expect("temporary directory");
+    let (state, file_id) = state_with_subtitled_film(&temp).await;
+    let peer: SocketAddr = "192.168.1.60:50000".parse().unwrap();
+
+    // What VLC's UPnP browser sends on its Browse request: libupnp's default
+    // User-Agent, with no VLC or LibVLC in it.
+    let browse = browse_from_with_user_agent(
+        &state,
+        peer,
+        "Darwin/27.3.0, UPnP/1.0, Portable SDK for UPnP devices/1.14.13",
+    )
+    .await;
+    assert!(
+        browse.contains("http-get:*:text/srt:*"),
+        "VLC reads a text/srt resource as its subtitle slave: {browse}"
+    );
+    assert!(browse.contains(&format!("/media/{file_id}/subtitle")));
+    assert!(
+        !browse.contains("CaptionInfoEx"),
+        "CaptionInfoEx is Samsung/Philips only: {browse}"
+    );
+
+    // VLC's media requests identify themselves with the VLC User-Agent; it
+    // takes the subtitle from the DIDL resource, not the Samsung header.
+    let media =
+        media_get_from_with_user_agent(&state, peer, file_id, "VLC/3.0.21 LibVLC/3.0.21").await;
+    assert!(media.headers().get("captioninfo.sec").is_none());
 }
 
 #[tokio::test]
