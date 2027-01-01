@@ -6,15 +6,15 @@
 # database itself, so the binary here needs no media, no config and no state —
 # it is a client.
 #
-#   ./claude/mcpb/build.sh                  # uses target/release/vuio
-#   ./claude/mcpb/build.sh path/to/vuio     # or an explicit binary
+#   ./other/claude/mcpb/build.sh                  # uses target/release/vuio
+#   ./other/claude/mcpb/build.sh path/to/vuio     # or an explicit binary
 #
-# Produces claude/mcpb/dist/vuio.mcpb, which installs into Claude Desktop by
-# double-clicking it.
+# Produces other/claude/mcpb/dist/vuio.mcpb, which installs into Claude Desktop
+# by double-clicking it.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo="$(cd "$here/../.." && pwd)"
+repo="$(cd "$here/../../.." && pwd)"
 binary="${1:-$repo/target/release/vuio}"
 
 if [[ ! -x "$binary" ]]; then

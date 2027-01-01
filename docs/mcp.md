@@ -11,7 +11,7 @@ VuIO implements the **Model Context Protocol (MCP)** specification, allowing AI 
 The quickest route is the official plugin, which provides the server connection, an interactive skill, and `/cast`, `/playlist`, and `/library` slash commands:
 
 ```bash
-claude plugin marketplace add vuiodev/vuio
+claude plugin marketplace add https://raw.githubusercontent.com/vuiodev/vuio/main/other/.claude-plugin/marketplace.json
 claude plugin install vuio@vuio
 ```
 
@@ -35,7 +35,7 @@ Claude Desktop runs MCP servers via local stdio processes using a bundle:
 ```bash
 # Build the .mcpb bundle
 cargo build --release
-./claude/mcpb/build.sh          # Generates claude/mcpb/dist/vuio.mcpb
+./other/claude/mcpb/build.sh    # Generates other/claude/mcpb/dist/vuio.mcpb
 ```
 
 Double-click the generated `.mcpb` bundle to install it into Claude Desktop, then specify your server URL. The bundle invokes `vuio mcp`, which bridges stdio JSON-RPC requests to a running VuIO server.
