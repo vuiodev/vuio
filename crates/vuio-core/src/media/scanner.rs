@@ -1,6 +1,8 @@
 use super::policy::TraversalReport;
 use super::*;
 use crate::platform::filesystem::index_form;
+#[cfg(target_os = "windows")]
+use crate::platform::filesystem::relative_index_form;
 use std::borrow::Cow;
 
 /// Media scanner that uses the file system manager and database for efficient scanning.
@@ -47,6 +49,7 @@ const RELEASE_AFTER_FILES: usize = 10_000;
 /// always zero — and the key is a boxed path below the root rather than an
 /// owned path from it (see [`IndexedTree`]). At 100,000 files that took the
 /// table from 10.1 MB to 7.1 MB, and every key is shorter by the root.
+#[derive(Clone, Copy)]
 struct IndexedFile {
     id: i64,
     size: u64,
@@ -69,13 +72,19 @@ struct IndexedFile {
 /// relative one.
 struct IndexedTree<'a> {
     root: &'a Path,
+    #[cfg(target_os = "windows")]
+    root_in_index_form: bool,
     files: HashMap<Box<Path>, IndexedFile>,
 }
 
 impl<'a> IndexedTree<'a> {
     fn new(root: &'a Path) -> Self {
+        #[cfg(target_os = "windows")]
+        let root_in_index_form = &*index_form(root) == root;
         Self {
             root,
+            #[cfg(target_os = "windows")]
+            root_in_index_form,
             files: HashMap::new(),
         }
     }
@@ -114,6 +123,18 @@ impl<'a> IndexedTree<'a> {
     /// The key `path` is filed under. The walk yields the case on disk, which on
     /// Windows is not the case the index holds, so it is converted first.
     fn key<'p>(&self, path: &'p Path) -> Cow<'p, Path> {
+        // On Windows the root is already in stored form, so its prefix is left
+        // alone and only the relative part is normalized. The full-path path
+        // below remains the fallback, including for roots that could not be
+        // canonicalized.
+        #[cfg(target_os = "windows")]
+        if self.root_in_index_form {
+            if let Ok(relative) = path.strip_prefix(self.root) {
+                if let Some(stored) = relative_index_form(relative) {
+                    return stored;
+                }
+            }
+        }
         match index_form(path) {
             Cow::Borrowed(path) => Cow::Borrowed(path.strip_prefix(self.root).unwrap_or(path)),
             Cow::Owned(path) => Cow::Owned(
@@ -122,10 +143,6 @@ impl<'a> IndexedTree<'a> {
                     .unwrap_or(path),
             ),
         }
-    }
-
-    fn get(&self, path: &Path) -> Option<&IndexedFile> {
-        self.files.get(&*self.key(path))
     }
 
     fn get_mut(&mut self, path: &Path) -> Option<&mut IndexedFile> {
@@ -174,18 +191,20 @@ impl<D: DatabaseManager> MediaScanner<D> {
     /// was in flight, and a scan used a single core however many the machine had.
     async fn read_window(
         &self,
-        paths: &mut Vec<PathBuf>,
-        indexed: &IndexedTree<'_>,
+        paths: &mut Vec<(PathBuf, Option<IndexedFile>)>,
         files_to_insert: &mut Vec<MediaFile>,
         files_to_update: &mut Vec<MediaFile>,
         result: &mut ScanResult,
         concurrency: usize,
     ) -> Result<()> {
         let mut built = futures_util::stream::iter(paths.drain(..))
-            .map(|path| async move { (path.clone(), self.create_media_file_from_path(&path).await) })
+            .map(|(path, existing)| async move {
+                let outcome = self.create_media_file_from_path(&path).await;
+                (path, existing, outcome)
+            })
             .buffer_unordered(concurrency);
 
-        while let Some((path, outcome)) = built.next().await {
+        while let Some((path, existing, outcome)) = built.next().await {
             let current_file = match outcome {
                 Ok(file) => file,
                 Err(e) => {
@@ -199,9 +218,9 @@ impl<D: DatabaseManager> MediaScanner<D> {
             };
             result.files_read += 1;
 
-            match indexed.get(&path) {
+            match existing {
                 Some(existing) => {
-                    if self.fingerprint_needs_update(existing, &current_file) {
+                    if self.fingerprint_needs_update(&existing, &current_file) {
                         let mut updated = current_file;
                         updated.id = Some(existing.id);
                         updated.created_at = existing.created_at();
@@ -655,7 +674,8 @@ impl<D: DatabaseManager> MediaScanner<D> {
         let concurrency = std::thread::available_parallelism()
             .map(|value| value.get())
             .unwrap_or(4);
-        let mut pending_reads: Vec<PathBuf> = Vec::with_capacity(READ_WINDOW);
+        let mut pending_reads: Vec<(PathBuf, Option<IndexedFile>)> =
+            Vec::with_capacity(READ_WINDOW);
         {
             let mut classified = tokio_stream::wrappers::ReceiverStream::new(path_receiver)
                 .map(|path| async move {
@@ -669,31 +689,32 @@ impl<D: DatabaseManager> MediaScanner<D> {
 
                 // jwalk descendants inherit the already-canonical root. It does
                 // not follow file symlinks, so no syscall is needed here.
-                let unchanged = match (indexed.get_mut(&path), metadata) {
+                // Keeping the matched record alongside the path means reading
+                // it back does not have to normalize and look it up again.
+                let (unchanged, existing) = match (indexed.get_mut(&path), metadata) {
                     (Some(existing), Some(metadata)) => {
                         // Marking the record is what replaces a second set of every
                         // path on disk: whatever is left unmarked is what is gone.
                         existing.seen = true;
-                        !Self::stat_needs_update(existing, &metadata)
+                        (!Self::stat_needs_update(existing, &metadata), Some(*existing))
                     }
                     (Some(existing), None) => {
                         existing.seen = true;
-                        false
+                        (false, Some(*existing))
                     }
                     // A new file, or one whose `stat` failed —
                     // `create_media_file_from_path` makes the same call and
                     // reports the error properly.
-                    (None, _) => false,
+                    (None, _) => (false, None),
                 };
 
                 if unchanged {
                     result.unchanged += 1;
                 } else {
-                    pending_reads.push(path);
+                    pending_reads.push((path, existing));
                     if pending_reads.len() >= READ_WINDOW {
                         self.read_window(
                             &mut pending_reads,
-                            &indexed,
                             &mut files_to_insert,
                             &mut files_to_update,
                             &mut result,
@@ -718,7 +739,6 @@ impl<D: DatabaseManager> MediaScanner<D> {
         if !pending_reads.is_empty() {
             self.read_window(
                 &mut pending_reads,
-                &indexed,
                 &mut files_to_insert,
                 &mut files_to_update,
                 &mut result,
