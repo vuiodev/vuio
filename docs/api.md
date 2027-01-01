@@ -287,12 +287,15 @@ above or `?lang={code}` (`en` also matches `en-us`), in either of two formats. B
 `404 Not Found` when no matching sidecar exists.
 
 * **Endpoint**: `GET /media/{id}/subtitle`
-* **Response**: `200 OK`, `Content-Type: text/srt` — SRT is streamed verbatim; ASS/SSA is
-  converted to SRT on the fly (style overrides stripped, `\N`/`\n` line breaks preserved,
-  commas retained, vector drawing events skipped). This is what DLNA renderers consume
-  (Samsung and Philips via the `CaptionInfo.sec` response header and `sec:CaptionInfoEx`,
-  LG and Panasonic via `pv:subtitleFileUri`, and other recognised televisions via a
-  `http-get:*:text/srt:*` `<res>`).
+* **Response**: `200 OK` — for televisions and other generic DLNA renderers,
+  `Content-Type: text/srt`: SRT is streamed verbatim; ASS/SSA is converted to SRT on the
+  fly (style overrides stripped, `\N`/`\n` line breaks preserved, commas retained, vector
+  drawing events skipped). This is what DLNA renderers consume (Samsung and Philips via the
+  `CaptionInfo.sec` response header and `sec:CaptionInfoEx`, LG and Panasonic via
+  `pv:subtitleFileUri`, and other recognised televisions via a `http-get:*:text/srt:*`
+  `<res>`). For VLC clients (`VLC/...` / `LibVLC/...` User-Agent, desktop and mobile), the
+  original sidecar is streamed unchanged with `Content-Type: text/x-ass` or `text/x-ssa`, so
+  VLC renders the full ASS/SSA styling itself.
 
 * **Endpoint**: `GET /media/{id}/subtitle.vtt`
 * **Response**: `200 OK`, `Content-Type: text/vtt; charset=utf-8` — SRT converted to WebVTT

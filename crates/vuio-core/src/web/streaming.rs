@@ -506,38 +506,60 @@ pub async fn list_subtitles<D: DatabaseManager>(
     Ok(Json(serde_json::json!({ "subtitles": subtitles })).into_response())
 }
 
-/// SubRip for televisions. An SRT sidecar is streamed verbatim; an ASS/SSA sidecar
-/// is converted to SRT on the fly. Samsung reaches this through the `CaptionInfo.sec`
-/// header, LG and Panasonic through `pv:subtitleFileUri`.
+async fn stream_subtitle_file(
+    path: &std::path::Path,
+    content_type: &'static str,
+) -> Result<Response, AppError> {
+    let file = tokio::fs::OpenOptions::new()
+        .read(true)
+        .write(false)
+        .open(path)
+        .await
+        .map_err(AppError::Io)?;
+    let stream = tokio_util::io::ReaderStream::new(file);
+    Response::builder()
+        .header(header::CONTENT_TYPE, content_type)
+        .body(Body::from_stream(stream))
+        .map_err(|_| AppError::NotFound)
+}
+
+/// Subtitle delivery to DLNA clients. Televisions expect SubRip: SRT is streamed
+/// verbatim, ASS/SSA is converted to SRT on the fly. VLC is a software player that
+/// renders ASS/SSA (including styling) natively, so its profile gets the original
+/// sidecar bytes with the format's own content type. Samsung reaches this through the
+/// `CaptionInfo.sec` header, LG and Panasonic through `pv:subtitleFileUri`.
 pub async fn serve_subtitle<D: DatabaseManager>(
     State(state): State<AppState<D>>,
+    peer: Option<axum::extract::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     Path(id): Path<String>,
     Query(query): Query<SubtitleQuery>,
+    headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let track = resolve_subtitle_track(&state, &id, &query).await?;
+    let profile = state
+        .dlna_client_profile(&headers, peer.as_ref().map(|peer| peer.ip()))
+        .await;
+    let vlc_takes_styled = profile == crate::web::client::DlnaClientProfile::Vlc;
     match track.format {
         crate::media::subtitles::SubtitleFormat::Srt => {
-            let file = tokio::fs::OpenOptions::new()
-                .read(true)
-                .write(false)
-                .open(&track.path)
-                .await
-                .map_err(AppError::Io)?;
-            let stream = tokio_util::io::ReaderStream::new(file);
-            let body = Body::from_stream(stream);
-            Response::builder()
-                .header(header::CONTENT_TYPE, "text/srt")
-                .body(body)
-                .map_err(|_| AppError::NotFound)
+            stream_subtitle_file(&track.path, "text/srt").await
         }
         crate::media::subtitles::SubtitleFormat::Ass
         | crate::media::subtitles::SubtitleFormat::Ssa => {
-            let text = read_subtitle_text(&track.path).await?;
-            let srt = crate::web::subtitles::ass_to_srt(&text);
-            Response::builder()
-                .header(header::CONTENT_TYPE, "text/srt")
-                .body(Body::from(srt))
-                .map_err(|_| AppError::NotFound)
+            if vlc_takes_styled {
+                let content_type = match track.format {
+                    crate::media::subtitles::SubtitleFormat::Ass => "text/x-ass",
+                    _ => "text/x-ssa",
+                };
+                stream_subtitle_file(&track.path, content_type).await
+            } else {
+                let text = read_subtitle_text(&track.path).await?;
+                let srt = crate::web::subtitles::ass_to_srt(&text);
+                Response::builder()
+                    .header(header::CONTENT_TYPE, "text/srt")
+                    .body(Body::from(srt))
+                    .map_err(|_| AppError::NotFound)
+            }
         }
     }
 }

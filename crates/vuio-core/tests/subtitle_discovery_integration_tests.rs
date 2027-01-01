@@ -15,14 +15,20 @@ use vuio_core::state::AppState;
 use vuio_core::web::create_router;
 
 async fn get(state: &AppState, uri: &str) -> (StatusCode, Vec<u8>, Option<String>) {
+    get_with_user_agent(state, uri, None).await
+}
+
+async fn get_with_user_agent(
+    state: &AppState,
+    uri: &str,
+    user_agent: Option<&str>,
+) -> (StatusCode, Vec<u8>, Option<String>) {
+    let mut request = Request::builder().method("GET").uri(uri);
+    if let Some(user_agent) = user_agent {
+        request = request.header(axum::http::header::USER_AGENT, user_agent);
+    }
     let response = create_router(state.clone())
-        .oneshot(
-            Request::builder()
-                .method("GET")
-                .uri(uri)
-                .body(Body::empty())
-                .expect("build request"),
-        )
+        .oneshot(request.body(Body::empty()).expect("build request"))
         .await
         .expect("serve request");
     let status = response.status();
@@ -279,6 +285,36 @@ async fn ass_and_ssa_sidecars_are_converted_for_tvs_and_browsers() {
     assert!(vtt.starts_with("WEBVTT"));
     assert!(vtt.contains("00:00:01.000 --> 00:00:02.500"));
     assert!(vtt.contains("Hello, world\nline two"));
+
+    // VLC can render styled ASS/SSA itself, so it gets the original sidecar bytes.
+    let (status, body, content_type) = get_with_user_agent(
+        &state,
+        &format!("/media/{id}/subtitle?track={ass_index}"),
+        Some("VLC/3.0.21 LibVLC/3.0.21"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(content_type
+        .as_deref()
+        .is_some_and(|value| value.starts_with("text/x-ass")));
+    let raw = String::from_utf8(body).expect("raw ass utf8");
+    assert!(raw.contains("[Events]"));
+    assert!(raw.contains("{\\i1}Hello{\\i0}"));
+    assert!(raw.contains("Dialogue: 0,0:00:01.00"));
+
+    let ssa_index = ssa["index"].as_u64().expect("ssa index");
+    let (status, body, content_type) = get_with_user_agent(
+        &state,
+        &format!("/media/{id}/subtitle?track={ssa_index}"),
+        Some("VLC/3.5.4 LibVLC/3.5.4"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(content_type
+        .as_deref()
+        .is_some_and(|value| value.starts_with("text/x-ssa")));
+    let raw = String::from_utf8(body).expect("raw ssa utf8");
+    assert!(raw.contains("Dialogue: Marked=0"));
 }
 
 #[tokio::test]
