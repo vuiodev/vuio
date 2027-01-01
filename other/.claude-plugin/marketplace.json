@@ -26,7 +26,11 @@
         "media-server",
         "casting"
       ],
-      "source": "./claude/plugin"
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/vuiodev/vuio.git",
+        "path": "other/claude/plugin"
+      }
     }
   ]
 }
