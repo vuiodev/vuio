@@ -1,78 +1,51 @@
+//! How the HTTP layer asks which DLNA client is on the other end.
+//!
+//! The recognition rules themselves live in [`crate::device`]; this module
+//! extracts the identifying headers from an axum request and adds the
+//! request-scoped pieces — the [`CURRENT_CLIENT`] task local and the renderer
+//! log line.
+
 use axum::http::HeaderMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DlnaClientProfile {
-    Xbox,
-    PlayStation,
-    SamsungTv,
-    SamsungTvQ,
-    SonyBdp,
-    SonyBravia,
-    LgTv,
-    PanasonicTv,
-    Standard,
+use crate::device::{recognize_headers, ClientHeaders};
+pub use crate::device::{DlnaClientProfile, RecognizedClient};
+
+/// Identify a client from the headers on a request.
+pub fn recognize_request(headers: &HeaderMap) -> RecognizedClient {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+    };
+    recognize_headers(&ClientHeaders {
+        user_agent: header(axum::http::header::USER_AGENT.as_str()),
+        x_av_client_info: header("x-av-client-info"),
+        x_av_physical_unit_info: header("x-av-physical-unit-info"),
+    })
 }
 
+/// The behaviour profile for a client identified from its headers.
 pub fn detect_client(headers: &HeaderMap) -> DlnaClientProfile {
-    // 1. Check X-AV-Client-Info header first (commonly used by Sony)
-    if let Some(av_info) = headers
-        .get("x-av-client-info")
-        .and_then(|h| h.to_str().ok())
-    {
-        let av_info_lower = av_info.to_lowercase();
-        if av_info_lower.contains("playstation 3") || av_info_lower.contains("playstation") {
-            return DlnaClientProfile::PlayStation;
-        } else if av_info_lower.contains("blu-ray disc player")
-            || av_info_lower.contains("blu-ray home theatre system")
-            || av_info_lower.contains("media player")
-        {
-            return DlnaClientProfile::SonyBdp;
-        } else if av_info_lower.contains("bravia") || av_info_lower.contains("internet tv") {
-            return DlnaClientProfile::SonyBravia;
-        }
-    }
+    recognize_request(headers).profile
+}
 
-    // 2. Check User-Agent header
-    if let Some(user_agent) = headers
-        .get(axum::http::header::USER_AGENT)
-        .and_then(|h| h.to_str().ok())
-    {
-        let ua_lower = user_agent.to_lowercase();
-        if ua_lower.contains("xbox") {
-            return DlnaClientProfile::Xbox;
-        } else if ua_lower.contains("playstation")
-            || ua_lower.contains("ps3")
-            || ua_lower.contains("ps4")
-        {
-            return DlnaClientProfile::PlayStation;
-        } else if ua_lower.contains("sec_hhp_")
-            || ua_lower.contains("samsungwiselinkpro")
-            || ua_lower.contains("samsung")
-        {
-            if ua_lower.contains("samsung q")
-                || ua_lower.contains("samsung qn")
-                || ua_lower.contains("series q")
-            {
-                return DlnaClientProfile::SamsungTvQ;
-            }
-            return DlnaClientProfile::SamsungTv;
-        } else if ua_lower.contains("lge_dlna_sdk")
-            || ua_lower.contains("lg player")
-            || ua_lower.contains("lg-tv")
-        {
-            return DlnaClientProfile::LgTv;
-        } else if ua_lower.contains("panasonic") {
-            return DlnaClientProfile::PanasonicTv;
-        } else if ua_lower.contains("sony bdp") || ua_lower.contains("blu-ray") {
-            return DlnaClientProfile::SonyBdp;
-        } else if ua_lower.contains("bravia") {
-            return DlnaClientProfile::SonyBravia;
-        } else if ua_lower.contains("dlnadoc/1.50") {
-            return DlnaClientProfile::Standard;
-        }
+/// The profile for one request: what its headers said, unless they said
+/// nothing recognisable — which is what [`DlnaClientProfile::Standard`] means
+/// here — in which case the profile of the discovered renderer at the issuing
+/// address, if there is one. An explicit identification in the headers always
+/// wins over the address, so a player running on a television is still itself.
+///
+/// The header detection is passed in rather than made here so a caller can
+/// skip the address lookup entirely when the headers already answered.
+pub fn resolve_client_profile(
+    detected: DlnaClientProfile,
+    discovered: Option<DlnaClientProfile>,
+) -> DlnaClientProfile {
+    if detected != DlnaClientProfile::Standard {
+        return detected;
     }
-
-    DlnaClientProfile::Standard
+    discovered.unwrap_or(DlnaClientProfile::Standard)
 }
 
 tokio::task_local! {
@@ -95,7 +68,19 @@ pub fn log_renderer_request(
     method: &axum::http::Method,
     headers: &HeaderMap,
 ) -> DlnaClientProfile {
-    let profile = detect_client(headers);
+    log_renderer_request_with_profile(resource, method, headers, detect_client(headers))
+}
+
+/// [`log_renderer_request`] for a caller that has already resolved the
+/// profile — including the discovered-renderer fallback — so the line says
+/// the profile the response was actually shaped by, not the one the headers
+/// alone would have given.
+pub fn log_renderer_request_with_profile(
+    resource: &str,
+    method: &axum::http::Method,
+    headers: &HeaderMap,
+    profile: DlnaClientProfile,
+) -> DlnaClientProfile {
     let header = |name: &str| {
         headers
             .get(name)
@@ -106,12 +91,14 @@ pub fn log_renderer_request(
     tracing::info!(
         target: "vuio::renderer",
         "{method} {resource} | profile={profile:?} | ua={:?} | av-client={:?} | \
-         TimeSeekRange={:?} | Range={:?} | getcontentFeatures={:?} | transferMode={:?}",
+         TimeSeekRange={:?} | Range={:?} | getcontentFeatures={:?} | \
+         getCaptionInfo.sec={:?} | transferMode={:?}",
         header("user-agent"),
         header("x-av-client-info"),
         header("timeseekrange.dlna.org"),
         header("range"),
         header("getcontentfeatures.dlna.org"),
+        header("getcaptioninfo.sec"),
         header("transfermode.dlna.org"),
     );
     profile
@@ -120,38 +107,44 @@ pub fn log_renderer_request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::HeaderMap;
+    use crate::device::{Brand, DeviceKind};
 
     #[test]
-    fn test_detect_client_profiles() {
+    fn fallback_applies_only_when_the_headers_say_nothing() {
+        // No User-Agent at all, as the Samsung set sends: the discovered
+        // renderer at its address decides.
+        let headers = HeaderMap::new();
+        assert_eq!(
+            resolve_client_profile(detect_client(&headers), Some(DlnaClientProfile::SamsungTv)),
+            DlnaClientProfile::SamsungTv
+        );
+        assert_eq!(
+            resolve_client_profile(detect_client(&headers), None),
+            DlnaClientProfile::Standard
+        );
+
+        // An identified player on a known television is still itself: the
+        // headers outrank the address.
         let mut headers = HeaderMap::new();
-
-        // Standard UPnP
-        assert_eq!(detect_client(&headers), DlnaClientProfile::Standard);
-
-        // Samsung Q Series TV User Agent
-        headers.insert(
-            axum::http::header::USER_AGENT,
-            "DLNADOC/1.50 SEC_HHP_[TV] Samsung Q7 Series (49)/1.0"
-                .parse()
-                .unwrap(),
-        );
-        assert_eq!(detect_client(&headers), DlnaClientProfile::SamsungTvQ);
-
-        // Standard Samsung TV User Agent
-        headers.insert(
-            axum::http::header::USER_AGENT,
-            "DLNADOC/1.50 SEC_HHP_[TV]UE40D7000/1.0".parse().unwrap(),
-        );
-        assert_eq!(detect_client(&headers), DlnaClientProfile::SamsungTv);
-
-        // Panasonic TV User Agent
         headers.insert(
             axum::http::header::USER_AGENT,
             "Panasonic MIL DLNA CP UPnP/1.0 DLNADOC/1.50"
                 .parse()
                 .unwrap(),
         );
-        assert_eq!(detect_client(&headers), DlnaClientProfile::PanasonicTv);
+        assert_eq!(
+            resolve_client_profile(detect_client(&headers), Some(DlnaClientProfile::SamsungTv)),
+            DlnaClientProfile::PanasonicTv
+        );
+    }
+
+    #[test]
+    fn recognize_request_reads_the_identifying_headers() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-av-client-info", r#"av=5.0; cn="Sony Corporation"; mn="BRAVIA KDL-40NX800"; mv="1.7";"#.parse().unwrap());
+        let recognized = recognize_request(&headers);
+        assert_eq!(recognized.brand, Brand::Sony);
+        assert_eq!(recognized.kind, DeviceKind::Television);
+        assert_eq!(recognized.profile, DlnaClientProfile::SonyBravia);
     }
 }

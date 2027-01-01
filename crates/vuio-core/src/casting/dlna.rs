@@ -23,6 +23,9 @@ impl CastProvider for DlnaProvider {
                 control_url: tv.control_url.clone(),
                 location_url: tv.location_url.clone(),
                 model_name: tv.model_name,
+                model_number: tv.model_number,
+                model_description: tv.model_description,
+                manufacturer: tv.manufacturer,
                 protocol: RendererProtocol::Dlna,
                 pairing: super::PairingStatus::NotRequired,
                 capabilities: RendererCapabilities {

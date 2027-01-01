@@ -54,60 +54,7 @@ jobs:
         with:
           components: rustfmt
       - name: Check formatting
-        run: cargo fmt -p vuio-core -p vuio-cli -p vuio-cast -p vuio-web -- --check
-
-  # ===================================================================
-  # The web interface ships compiled into the binary.
-  #
-  # Its source is a separate repository (vuiodev/vuio-web), so this one
-  # carries only the built bundle, committed at crates/vuio-web/dist. That
-  # is what lets `cargo build` and the Docker builder work with no Node,
-  # and what lets the interface be developed without this checkout.
-  #
-  # The trade is that nothing here can prove the bundle matches its source
-  # — that check belongs to vuio-web's own CI. What this job can do is
-  # refuse a bundle that is malformed or has lost its provenance, either
-  # of which would otherwise surface as a blank page at runtime.
-  # ===================================================================
-  web_ui:
-    name: Web UI bundle is intact
-    if: |
-      github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/') ||
-      github.event_name == 'pull_request' ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.task_to_run == 'test')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-      - name: The bundle is present and complete
-        run: |
-          dist=crates/vuio-web/dist
-          test -f "$dist/index.html" || { echo "::error::$dist/index.html is missing"; exit 1; }
-
-          # Every script and stylesheet the shell asks for has to be in the
-          # bundle. A partial commit passes `cargo build` and then serves a
-          # page that silently fails to boot in the browser.
-          missing=0
-          for asset in $(grep -o '/_app/immutable/[A-Za-z0-9./_-]*\.\(js\|css\)' "$dist/index.html" | sort -u); do
-            if [ ! -f "$dist$asset" ]; then
-              echo "::error::$dist/index.html references $asset, which is not committed"
-              missing=1
-            fi
-          done
-          exit $missing
-      - name: The bundle records where it came from
-        run: |
-          info=crates/vuio-web/BUILD_INFO.toml
-          if [ ! -f "$info" ]; then
-            echo "::error::$info is missing — rebuild with ./scripts/build-web.sh"
-            exit 1
-          fi
-          cat "$info"
-          if grep -q 'commit = "unknown"' "$info"; then
-            echo "::error::the bundle cannot be traced to a vuio-web commit"
-            exit 1
-          fi
+        run: cargo fmt -p vuio-core -p vuio-cli -p vuio-cast -- --check
 
   clippy:
     name: Clippy
@@ -143,7 +90,7 @@ jobs:
       - name: Run Clippy
         env:
           RUSTC_WRAPPER: sccache
-        run: cargo clippy -p vuio-core -p vuio-cli -p vuio-cast -p vuio-web --all-targets --all-features -- -D clippy::all -D clippy::string_slice -D warnings
+        run: cargo clippy -p vuio-core -p vuio-cli -p vuio-cast --all-targets --all-features -- -D clippy::all -D clippy::string_slice -D warnings
       - name: Show sccache stats
         if: always()
         run: sccache --show-stats || true
@@ -204,16 +151,35 @@ jobs:
           fi
       - name: Check semver against the last published release
         run: |
-          # vuio-core is not on crates.io until the 0.1 release; there is
-          # nothing to compare against until then, and that is not a failure.
           published=$(curl -sS -H "User-Agent: vuio-ci" \
             -o /dev/null -w '%{http_code}' \
             https://crates.io/api/v1/crates/vuio-core)
-          if [ "$published" = "200" ]; then
-            cargo semver-checks check-release -p vuio-core
-          else
+          if [ "$published" != "200" ]; then
             echo "vuio-core is not published yet (HTTP $published); no baseline to compare."
+            exit 0
           fi
+
+          # cargo-semver-checks exits 0 for a clean comparison, 1 for a semver
+          # violation, and 101 for an internal error such as a baseline it
+          # cannot resolve. The only published release, 0.0.50, depends on
+          # vuio-web 0.0.50, which has been yanked, so cargo cannot resolve
+          # that baseline. Only that specific error is skipped: a yanked
+          # baseline is not a semver verdict. Once a fresh vuio-core release
+          # (which no longer depends on vuio-web) is published, the baseline
+          # resolves again and the check runs and fails on violations.
+          set +e
+          output=$(cargo semver-checks check-release -p vuio-core 2>&1)
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$status" -eq 101 ] && grep -q 'is yanked' <<< "$output"; then
+            echo "::warning::The published vuio-core baseline cannot be resolved because a dependency is yanked; skipping until a new vuio-core release is published."
+            exit 0
+          fi
+          exit "$status"
 
   # ===================================================================
   # Every feature must build alone and with none of them enabled.
@@ -259,7 +225,7 @@ jobs:
         env:
           RUSTC_WRAPPER: sccache
         run: |
-          for feature in casting dashboard diagnostics mcp mediainfo metadata web-ui radio \
+          for feature in casting dashboard diagnostics mcp mediainfo metadata radio \
                          demux transcode transcode-ac3 transcode-dts transcode-aac; do
             echo "::group::$feature"
             cargo check -p vuio-core --no-default-features --features "$feature"
@@ -271,18 +237,18 @@ jobs:
       - name: Build with the decoders dropped
         run: |
           cargo check -p vuio-core --no-default-features \
-            --features casting,dashboard,diagnostics,mcp,mediainfo,metadata,web-ui
+            --features casting,dashboard,diagnostics,mcp,mediainfo,metadata
           cargo test -p vuio-core --lib --no-default-features \
-            --features casting,dashboard,diagnostics,mcp,mediainfo,metadata,web-ui,unstable-internals
-      # The per-platform test jobs build the defaults, which leave out what only
-      # the web interface uses: the media info fetch and broadcast radio. Their
-      # suites run here, in the build that has them.
-      - name: Test the web interface build
+            --features casting,dashboard,diagnostics,mcp,mediainfo,metadata,unstable-internals
+      # The per-platform test jobs build the defaults, which leave out the
+      # media info fetch and broadcast radio. Their suites run here, in the
+      # build that has them (with the dashboard, whose API they share).
+      - name: Test the media info and radio builds
         run: |
-          cargo test -p vuio-core --features web-ui \
+          cargo test -p vuio-core --features dashboard,mediainfo,radio \
             --test mediainfo_integration_tests \
             --test radio_lifecycle_tests \
-            --test web_ui_integration_tests
+            --test dashboard_integration_tests
       - name: Build with everything
         run: cargo check -p vuio-core --all-features
 

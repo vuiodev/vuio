@@ -75,19 +75,9 @@ NIC or a container bridge beside the LAN needs for the televisions on both to fi
 server. An explicitly configured `server.ip` (or `VUIO_IP`) still wins over the
 per-interface address, since that is what a host-networked container relies on.
 
-### `[web_ui]`
-
-Modern Svelte web client listener.
-
-```toml
-[web_ui]
-enabled = true            # Serve the Svelte web interface (default: true)
-port = 8090               # Listener port for web UI (must differ from server.port)
-```
-
 ### Metadata Provider API Keys
 
-The metadata fetch is part of builds with the web interface (`--features vuio-core/web-ui`), which is where what it fetches is shown. The default build, the release binaries and the Docker image never contact a metadata provider.
+The metadata fetch is part of builds with the mediainfo feature (`--features vuio-core/mediainfo`), which the dashboard shows. The default build, the release binaries and the Docker image never contact a metadata provider.
 
 Metadata providers that require an account (TheMovieDB, OMDb, etc.) read their API keys from the environment or `.env` file:
 
@@ -97,7 +87,7 @@ VUIO_TMDB_API_KEY="your_themoviedb_api_key"
 VUIO_OMDB_API_KEY="your_omdb_api_key"
 ```
 
-A key can also be configured per-server from the **MediaInfo** tab in either web interface, which takes precedence. Providers without keys are gracefully skipped.
+A key can also be configured per-server from the **MediaInfo** tab in the dashboard, which takes precedence. Providers without keys are gracefully skipped.
 
 ### `[media]`
 

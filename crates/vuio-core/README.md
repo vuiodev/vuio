@@ -85,7 +85,6 @@ firmware has less to read.
 | `mediainfo` | titles, synopses, ratings and artwork from public APIs | 29 |
 | `transcode-ac3` / `-dts` / `-aac` | AC-3, E-AC-3 and DTS decoded for renderers that cannot play them, in a film as well as on its own | 4 |
 | `diagnostics` | system and disk metrics on the status endpoints | 3 |
-| `web-ui` | the Svelte interface on the second listener | 1 |
 | `metadata` | tags and embedded cover art (files keep filename titles) | 0 |
 | `dashboard` | the built-in web UI | 0 |
 | `mcp` | the Model Context Protocol server | 0 |

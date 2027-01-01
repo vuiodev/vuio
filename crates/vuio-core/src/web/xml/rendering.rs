@@ -134,12 +134,10 @@ pub(super) fn didl_display_title(
     client: crate::web::client::DlnaClientProfile,
 ) -> String {
     let base = title.unwrap_or(filename);
-    match client {
-        crate::web::client::DlnaClientProfile::SamsungTv
-        | crate::web::client::DlnaClientProfile::SamsungTvQ => {
-            strip_matching_media_extension(base, filename)
-        }
-        _ => base.to_string(),
+    if client.strips_title_extension() {
+        strip_matching_media_extension(base, filename)
+    } else {
+        base.to_string()
     }
 }
 
@@ -394,12 +392,7 @@ pub(super) fn write_container<W: std::fmt::Write>(
             "<upnp:albumArtURI>http://{server_ip}:{server_port}/media/{art_id}/cover</upnp:albumArtURI>"
         )?;
     }
-    if matches!(
-        client,
-        crate::web::client::DlnaClientProfile::SonyBdp
-            | crate::web::client::DlnaClientProfile::SonyBravia
-            | crate::web::client::DlnaClientProfile::PlayStation
-    ) {
+    if client.uses_sony_media_class() {
         let class = if spec.id.contains("audio") || spec.id.contains("music") {
             "A"
         } else if spec.id.contains("image") || spec.id.contains("picture") {
@@ -487,7 +480,7 @@ pub(super) fn write_media_view<W: std::fmt::Write, V: MediaFileView>(
         xml_escape(object_id),
         xml_escape(&title)
     )?;
-    if context.client == crate::web::client::DlnaClientProfile::LgTv && has_srt {
+    if context.client.appends_dot_to_subtitled_title() && has_srt {
         output.write_char('.')?;
     }
     output.write_str("</dc:title>")?;
@@ -541,27 +534,7 @@ pub(super) fn write_media_view<W: std::fmt::Write, V: MediaFileView>(
     let wire_mime = if is_radio {
         "audio/mpeg"
     } else {
-        match context.client {
-            crate::web::client::DlnaClientProfile::SamsungTv
-            | crate::web::client::DlnaClientProfile::SamsungTvQ
-                if mime == "video/x-matroska" =>
-            {
-                "video/x-mkv"
-            }
-            crate::web::client::DlnaClientProfile::SamsungTv
-            | crate::web::client::DlnaClientProfile::SamsungTvQ
-                if mime == "video/x-msvideo" =>
-            {
-                "video/mpeg"
-            }
-            crate::web::client::DlnaClientProfile::SonyBdp
-                if mime == "video/x-matroska" || mime == "video/mpeg" =>
-            {
-                "video/divx"
-            }
-            crate::web::client::DlnaClientProfile::Xbox if mime == "video/x-msvideo" => "video/avi",
-            _ => mime,
-        }
+        context.client.wire_mime(mime)
     };
     // A second resource for an item whose audio this renderer may not be able to
     // decode. Both are offered and the renderer picks — which is the whole point:
@@ -637,12 +610,7 @@ pub(super) fn write_media_view<W: std::fmt::Write, V: MediaFileView>(
                 write!(output, r#" bitsPerSample="{bits}""#)?;
             }
         }
-        if matches!(
-            context.client,
-            crate::web::client::DlnaClientProfile::LgTv
-                | crate::web::client::DlnaClientProfile::PanasonicTv
-        ) && has_srt
-        {
+        if context.client.advertises_pv_subtitle_file() && has_srt {
             write!(
                 output,
                 r#" pv:subtitleFileUri="http://{}:{}/media/{}/subtitle" pv:subtitleFileType="SRT""#,
@@ -668,34 +636,27 @@ pub(super) fn write_media_view<W: std::fmt::Write, V: MediaFileView>(
         )?;
         }
     }
-    if context.client == crate::web::client::DlnaClientProfile::LgTv && has_srt {
+    if context.client.offers_srt_resource() && has_srt {
         write!(
             output,
             r#"<res protocolInfo="http-get:*:text/srt:*">http://{}:{}/media/{}/subtitle</res>"#,
             context.server_ip, context.server_port, file_id
         )?;
     }
-    if matches!(
-        context.client,
-        crate::web::client::DlnaClientProfile::SamsungTv
-            | crate::web::client::DlnaClientProfile::SamsungTvQ
-    ) && has_srt
-    {
+    if context.client.uses_caption_info() && has_srt {
         write!(
             output,
             r#"<sec:CaptionInfoEx sec:type="srt">http://{}:{}/media/{}/subtitle</sec:CaptionInfoEx>"#,
             context.server_ip, context.server_port, file_id
         )?;
     }
-    if matches!(
-        context.client,
-        crate::web::client::DlnaClientProfile::SamsungTv
-            | crate::web::client::DlnaClientProfile::SamsungTvQ
-    ) {
-        let mut bookmark = context.bookmarks.get(&file_id).copied().unwrap_or(0);
-        if context.client == crate::web::client::DlnaClientProfile::SamsungTvQ {
-            bookmark = bookmark.saturating_mul(1000);
-        }
+    if context.client.uses_bookmarks() {
+        let bookmark = context
+            .bookmarks
+            .get(&file_id)
+            .copied()
+            .unwrap_or(0)
+            .saturating_mul(context.client.bookmark_scale());
         write!(
             output,
             "<sec:dcmInfo>CREATIONDATE=0,FOLDER={},BM={bookmark}</sec:dcmInfo>",
@@ -703,6 +664,46 @@ pub(super) fn write_media_view<W: std::fmt::Write, V: MediaFileView>(
         )?;
     }
     output.write_str("</item>")
+}
+
+/// A single media item as a BrowseMetadata response.
+///
+/// Samsung televisions ask for the metadata of the item they are about to play
+/// before opening it. Answering with a container leaves them without the
+/// item's `<res>` and its subtitle advertisement (`<sec:CaptionInfoEx>`), which
+/// is why this is the item's own DIDL in the same SOAP envelope as any other
+/// Browse response.
+pub fn generate_media_item_metadata_response(
+    parent_id: &str,
+    file: &impl MediaFileView,
+    context: &BrowseRenderContext,
+) -> String {
+    use std::fmt::Write as _;
+
+    let mut response = String::with_capacity(1024);
+    response.push_str(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+    <s:Body>
+        <u:BrowseResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1">
+            <Result>"#,
+    );
+    let mut didl = SoapResultWriter(&mut response);
+    didl.push_str(r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:pv="http://www.pv.com/pvplay/" xmlns:sec="http://www.sec.co.kr/">"#);
+    let _ = write_media_view(&mut didl, parent_id, file, context);
+    didl.push_str("</DIDL-Lite>");
+    let _ = write!(
+        &mut response,
+        r#"</Result>
+            <NumberReturned>1</NumberReturned>
+            <TotalMatches>1</TotalMatches>
+            <UpdateID>{}</UpdateID>
+        </u:BrowseResponse>
+    </s:Body>
+</s:Envelope>"#,
+        context.update_id
+    );
+    response
 }
 
 pub fn generate_indexed_browse_response<S: DatabaseReadSession>(

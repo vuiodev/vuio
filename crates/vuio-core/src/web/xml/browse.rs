@@ -64,9 +64,7 @@ pub async fn generate_browse_response(
             );
         }
 
-        let mut bookmarks_guard = if client == crate::web::client::DlnaClientProfile::SamsungTv
-            || client == crate::web::client::DlnaClientProfile::SamsungTvQ
-        {
+        let mut bookmarks_guard = if client.uses_bookmarks() {
             Some(state.bookmarks.lock().await)
         } else {
             None
@@ -109,7 +107,7 @@ pub async fn generate_browse_response(
 
             let has_srt = file.subtitle_available;
             let mut title = didl_display_title(file.title.as_deref(), &file.filename, client);
-            if client == crate::web::client::DlnaClientProfile::LgTv && has_srt {
+            if client.appends_dot_to_subtitled_title() && has_srt {
                 title.push('.');
             }
             let title_escaped = xml_escape(&title);
@@ -201,32 +199,7 @@ pub async fn generate_browse_response(
             let mime_override = if is_radio {
                 "audio/mpeg"
             } else {
-                match client {
-                    crate::web::client::DlnaClientProfile::SamsungTv
-                    | crate::web::client::DlnaClientProfile::SamsungTvQ
-                        if file.mime_type == "video/x-matroska" =>
-                    {
-                        "video/x-mkv"
-                    }
-                    crate::web::client::DlnaClientProfile::SamsungTv
-                    | crate::web::client::DlnaClientProfile::SamsungTvQ
-                        if file.mime_type == "video/x-msvideo" =>
-                    {
-                        "video/mpeg"
-                    }
-                    crate::web::client::DlnaClientProfile::SonyBdp
-                        if file.mime_type == "video/x-matroska"
-                            || file.mime_type == "video/mpeg" =>
-                    {
-                        "video/divx"
-                    }
-                    crate::web::client::DlnaClientProfile::Xbox
-                        if file.mime_type == "video/x-msvideo" =>
-                    {
-                        "video/avi"
-                    }
-                    _ => &file.mime_type,
-                }
+                client.wire_mime(&file.mime_type)
             };
 
             let size_val = if is_radio {
@@ -306,10 +279,7 @@ pub async fn generate_browse_response(
                     let _ = write!(&mut didl, r#" duration="{}""#, format_duration(secs));
                 }
 
-                if (client == crate::web::client::DlnaClientProfile::LgTv
-                    || client == crate::web::client::DlnaClientProfile::PanasonicTv)
-                    && has_srt
-                {
+                if client.advertises_pv_subtitle_file() && has_srt {
                     let _ = write!(
                         &mut didl,
                         r#" pv:subtitleFileUri="http://{}:{}/media/{}/subtitle" pv:subtitleFileType="SRT""#,
@@ -343,7 +313,7 @@ pub async fn generate_browse_response(
                 }
             }
 
-            if client == crate::web::client::DlnaClientProfile::LgTv && has_srt {
+            if client.offers_srt_resource() && has_srt {
                 let _ = write!(
                     &mut didl,
                     r#"
@@ -354,10 +324,7 @@ pub async fn generate_browse_response(
                 );
             }
 
-            if (client == crate::web::client::DlnaClientProfile::SamsungTv
-                || client == crate::web::client::DlnaClientProfile::SamsungTvQ)
-                && has_srt
-            {
+            if client.uses_caption_info() && has_srt {
                 let _ = write!(
                     &mut didl,
                     r#"
@@ -368,18 +335,12 @@ pub async fn generate_browse_response(
                 );
             }
 
-            if client == crate::web::client::DlnaClientProfile::SamsungTv
-                || client == crate::web::client::DlnaClientProfile::SamsungTvQ
-            {
-                let bookmark_sec = bookmarks_guard
+            if client.uses_bookmarks() {
+                let bookmark_val = bookmarks_guard
                     .as_mut()
-                    .and_then(|g| g.get(&file_id).copied())
-                    .unwrap_or(0);
-                let bookmark_val = if client == crate::web::client::DlnaClientProfile::SamsungTvQ {
-                    bookmark_sec * 1000
-                } else {
-                    bookmark_sec
-                };
+                    .and_then(|guard| guard.get(&file_id).copied())
+                    .unwrap_or(0)
+                    .saturating_mul(client.bookmark_scale());
                 let _ = write!(
                     &mut didl,
                     r#"

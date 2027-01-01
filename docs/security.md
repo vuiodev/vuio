@@ -31,7 +31,7 @@ To enable administrative/management authentication, start VuIO using any of the 
 ## Authentication Behavior
 
 When authentication is enabled:
-- **Web Dashboard**: Navigating to `http://<server-ip>:8080` or `http://<server-ip>:8090` redirects to a secure login page.
+- **Web Dashboard**: Navigating to `http://<server-ip>:8080` redirects to a secure login page.
 - **Session Tokens**: Authenticated sessions receive a secure HTTP cookie valid for the configured TTL (default: 12 hours).
 - **REST & Management APIs**: Endpoints requiring admin access (`/api/admin/*`, `/api/playlists/*`, etc.) require either a valid session cookie or an `Authorization: Bearer <token>` header.
 - **DLNA / UPnP SOAP Endpoints**: UPnP/DLNA discovery and SOAP endpoints (`/description.xml`, `/ContentDirectory/*`, `/ConnectionManager/*`) remain openly accessible so that smart TVs and media players on the LAN continue to stream without credential prompts.

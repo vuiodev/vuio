@@ -37,8 +37,6 @@ impl ConfigGenerator {
 
         self.update_management_config(config)?;
 
-        self.update_web_ui_config(config)?;
-
         self.update_mcp_config(config)?;
 
         self.update_mediainfo_config(config)?;
@@ -259,15 +257,6 @@ impl ConfigGenerator {
             networks.push(network);
         }
         table["allowed_networks"] = value(networks);
-        Ok(())
-    }
-
-    fn update_web_ui_config(&mut self, config: &AppConfig) -> Result<()> {
-        let table = self.template_doc["web_ui"]
-            .as_table_mut()
-            .context("Web UI section not found in template")?;
-        table["enabled"] = value(config.web_ui.enabled);
-        table["port"] = value(config.web_ui.port as i64);
         Ok(())
     }
 
@@ -506,7 +495,7 @@ mod tests {
     use crate::config::{
         AppConfig, DatabaseConfig, ManagementConfig, McpConfig, MediaConfig, MediaInfoConfig,
         MonitoredDirectoryConfig, NetworkConfig, NetworkInterfaceConfig, RootContainer,
-        ServerConfig, TranscodeConfig, ValidationMode, WebUiConfig,
+        ServerConfig, TranscodeConfig, ValidationMode,
     };
     use uuid::Uuid;
 
@@ -557,7 +546,7 @@ mod tests {
             },
             management: ManagementConfig::default(),
             mediainfo: MediaInfoConfig::default(),
-            web_ui: WebUiConfig::default(),
+
             mcp: McpConfig::default(),
             transcode: TranscodeConfig::default(),
         };
@@ -674,7 +663,7 @@ mod tests {
             },
             management: ManagementConfig::default(),
             mediainfo: MediaInfoConfig::default(),
-            web_ui: WebUiConfig::default(),
+
             mcp: McpConfig::default(),
             transcode: TranscodeConfig::default(),
         };

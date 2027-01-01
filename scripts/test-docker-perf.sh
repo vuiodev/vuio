@@ -35,10 +35,6 @@ name = "VuIO Docker Test"
 interface = "0.0.0.0"
 port = 8080
 
-[web_ui]
-enabled = true
-port = 8090
-
 [media]
 directories = [
     { path = "/media", recursive = true }
@@ -64,7 +60,6 @@ docker run -d \
     -v "$TEST_DIR/data:/data" \
     -v "$TEST_DIR/config:/config" \
     -p 18080:8080 \
-    -p 18090:8090 \
     "$IMAGE_NAME"
 
 # Wait for startup scan to finish

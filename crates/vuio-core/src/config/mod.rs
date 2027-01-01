@@ -16,13 +16,13 @@ use model::{
     default_cache_mb, default_full_rescan_interval_hours, default_mediainfo_providers,
     default_mediainfo_timeout_seconds,
     default_min_confidence, default_session_ttl_hours, default_transcode_max_concurrent,
-    default_unavailable_root_grace_hours, default_web_ui_port,
+    default_unavailable_root_grace_hours,
 };
 pub use model::{
     AppConfig, ConfigOverrides, DatabaseConfig, ManagementConfig, McpConfig, MediaConfig,
     MediaInfoConfig, MonitoredDirectoryConfig, NetworkConfig, NetworkInterfaceConfig,
     RootContainer, ServerConfig, TranscodeAudioFormat, TranscodeConfig, TranscodeMode,
-    ValidationMode, WebUiConfig,
+    ValidationMode,
 };
 
 use crate::platform::config::PlatformConfig;

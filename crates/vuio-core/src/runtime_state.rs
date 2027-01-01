@@ -270,7 +270,26 @@ impl Default for ActiveCastRegistry {
 #[derive(Default)]
 struct RendererSnapshot {
     renderers: Vec<RendererDevice>,
+    /// The profile of the renderer at each peer address, worked out once when
+    /// the snapshot is installed rather than on every request it makes. A set
+    /// that sends no User-Agent makes every media request an unidentified
+    /// client, and this is the answer it is given — without parsing names and
+    /// allocating lowercase copies of them on each one.
+    profiles_by_ip: HashMap<std::net::IpAddr, crate::web::client::DlnaClientProfile>,
     refreshed_at: Option<Instant>,
+}
+
+/// An IPv4-mapped IPv6 peer is the same host that answered SSDP on IPv4, so
+/// the two spellings count as one address.
+#[cfg(feature = "casting")]
+fn normalize_peer_ip(address: std::net::IpAddr) -> std::net::IpAddr {
+    match address {
+        std::net::IpAddr::V6(ip) => ip
+            .to_ipv4_mapped()
+            .map(std::net::IpAddr::V4)
+            .unwrap_or(std::net::IpAddr::V6(ip)),
+        address => address,
+    }
 }
 
 /// A single shared renderer snapshot. The refresh mutex prevents concurrent
@@ -320,6 +339,26 @@ impl RendererCache {
             .map(|renderer| renderer.friendly_name.clone())
     }
 
+    /// The DLNA client profile of the discovered renderer at `ip`, from what
+    /// its device description says about it.
+    ///
+    /// For a renderer whose HTTP requests identify nothing — Samsung sets
+    /// send an empty `User-Agent` with their media requests — this is the
+    /// only evidence of what it is, and SSDP discovery already has it. The
+    /// answer is recorded per address when the snapshot is installed, so a
+    /// lookup is one map read under the snapshot lock.
+    pub async fn profile_for_ip(
+        &self,
+        ip: std::net::IpAddr,
+    ) -> Option<crate::web::client::DlnaClientProfile> {
+        self.snapshot
+            .read()
+            .await
+            .profiles_by_ip
+            .get(&normalize_peer_ip(ip))
+            .copied()
+    }
+
     pub async fn replace(&self, mut renderers: Vec<RendererDevice>) {
         renderers.sort_by(|left, right| {
             left.friendly_name
@@ -352,8 +391,34 @@ impl RendererCache {
             true
         });
         renderers.truncate(RENDERER_CACHE_MAX_ENTRIES);
+
+        // Every entry at an address is considered, not just the first: a set
+        // discovered over several protocols may describe itself recognisably
+        // on one of them and not the others. The first recognisable answer
+        // wins, in the same sorted order the snapshot is published in.
+        let mut profiles_by_ip = HashMap::new();
+        for renderer in &renderers {
+            let profile = crate::device::recognize_description(&crate::device::DeviceDescription {
+                manufacturer: &renderer.manufacturer,
+                model_name: &renderer.model_name,
+                model_number: &renderer.model_number,
+                model_description: &renderer.model_description,
+                friendly_name: &renderer.friendly_name,
+            })
+            .profile;
+            if profile == crate::device::DlnaClientProfile::Standard {
+                continue;
+            }
+            if let Some(address) = renderer.peer_ip() {
+                profiles_by_ip
+                    .entry(normalize_peer_ip(address))
+                    .or_insert(profile);
+            }
+        }
+
         *self.snapshot.write().await = RendererSnapshot {
             renderers,
+            profiles_by_ip,
             refreshed_at: Some(Instant::now()),
         };
     }
@@ -524,7 +589,7 @@ mod tests {
     // `RendererDevice` and the cache that holds them are part of casting, so
     // these belong to that feature exactly as the code they exercise does.
     #[cfg(feature = "casting")]
-    fn renderer(id: &str, name: &str, model: &str, ip: &str) -> RendererDevice {
+    fn renderer(id: &str, name: &str, model: &str, manufacturer: &str, ip: &str) -> RendererDevice {
         let control_url = format!("http://{ip}:1400/control");
         let location_url = format!("http://{ip}:1400/description.xml");
         RendererDevice {
@@ -533,6 +598,9 @@ mod tests {
             control_url: control_url.clone(),
             location_url: location_url.clone(),
             model_name: model.to_string(),
+            model_number: String::new(),
+            model_description: String::new(),
+            manufacturer: manufacturer.to_string(),
             protocol: crate::casting::RendererProtocol::Dlna,
             pairing: crate::casting::PairingStatus::NotRequired,
             capabilities: crate::casting::RendererCapabilities {
@@ -559,9 +627,9 @@ mod tests {
         let cache = RendererCache::new();
         cache
             .replace(vec![
-                renderer("uuid:z", "Bedroom", "TV", "192.168.1.10"),
-                renderer("uuid:a", "Living Room", "TV", "192.168.1.20"),
-                renderer("uuid:b", "Living Room", "TV", "192.168.1.20"),
+                renderer("uuid:z", "Bedroom", "TV", "", "192.168.1.10"),
+                renderer("uuid:a", "Living Room", "TV", "", "192.168.1.20"),
+                renderer("uuid:b", "Living Room", "TV", "", "192.168.1.20"),
             ])
             .await;
 
@@ -569,5 +637,65 @@ mod tests {
         assert_eq!(renderers.len(), 2);
         assert_eq!(renderers[0].friendly_name, "Bedroom");
         assert_eq!(renderers[1].friendly_name, "Living Room");
+    }
+
+    /// Issue #79: the television's media requests carry an empty User-Agent,
+    /// so the profile has to come from the renderer SSDP found at its address.
+    #[cfg(feature = "casting")]
+    #[tokio::test]
+    async fn renderer_cache_maps_a_peer_address_to_its_profile() {
+        let cache = RendererCache::new();
+        cache
+            .replace(vec![renderer(
+                "uuid:tv",
+                "[TV] Samsung 7 Series (49)",
+                "UE49KS7000",
+                "Samsung Electronics",
+                "192.168.1.39",
+            )])
+            .await;
+
+        assert_eq!(
+            cache
+                .profile_for_ip("192.168.1.39".parse().unwrap())
+                .await,
+            Some(crate::web::client::DlnaClientProfile::SamsungTv)
+        );
+        assert_eq!(
+            cache.profile_for_ip("192.168.1.99".parse().unwrap()).await,
+            None,
+            "an address no discovered renderer answers from has no profile"
+        );
+        assert_eq!(
+            cache
+                .profile_for_ip("::ffff:192.168.1.39".parse().unwrap())
+                .await,
+            Some(crate::web::client::DlnaClientProfile::SamsungTv),
+            "an IPv4-mapped IPv6 peer is the same host"
+        );
+    }
+
+    /// A set the operator renamed reports the name they gave it; the maker in
+    /// the description is still what the classification reads.
+    #[cfg(feature = "casting")]
+    #[tokio::test]
+    async fn renderer_cache_recognises_a_renamed_television_by_its_maker() {
+        let cache = RendererCache::new();
+        cache
+            .replace(vec![renderer(
+                "uuid:tv",
+                "Lounge",
+                "UE40D7000",
+                "Samsung Electronics",
+                "192.168.1.40",
+            )])
+            .await;
+
+        assert_eq!(
+            cache
+                .profile_for_ip("192.168.1.40".parse().unwrap())
+                .await,
+            Some(crate::web::client::DlnaClientProfile::SamsungTv)
+        );
     }
 }

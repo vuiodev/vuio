@@ -32,7 +32,7 @@ And Less then 100Mb for 100000 objects.
 
 - **DLNA/UPnP Media Server** – Stream to any Smart TV or DLNA renderer with SSDP and mDNS (Bonjour) discovery.
 - **Multi-Protocol Casting** – Play directly to DLNA, Chromecast/Google TV, and AirPlay video receivers from the web UI or API.
-- **Dual Web Interfaces** – Modern Svelte web interface (`:8090`) alongside a lightweight built-in dashboard (`:8080`).
+- **Built-in Web Dashboard** – Lightweight dashboard (`:8080`) with media players, casting controls, and settings admin.
 - **AI Agent & MCP Integration** – Native Model Context Protocol (MCP 2026-07-28) support for AI assistants (Claude, ChatGPT, autonomous agents) to browse, search, and cast.
 - **Instant Search & Fast Indexing** – High-performance SQLite engine with parent-directory indexing and sub-millisecond SOAP browse cache.
 - **HTTP Range Streaming** – Full seek support for massive 4K/UHD media files.
@@ -40,8 +40,8 @@ And Less then 100Mb for 100000 objects.
 - **Audio Tagging & Playlists** – Automatic extraction of artist, album, genre, and year tags; auto-imports M3U/M3U8 and PLS playlists.
 - **Live File Monitoring** – Real-time filesystem watcher updates the library dynamically as files change.
 - **Live Configuration** – 21 of 25 settings apply dynamically in place without restarting the server.
-- **Live Radio Broadcasting & P2P Tuner** – Broadcast continuous radio stations from folder selections with synchronous playout clock and P2P peer station discovery across local VuIO instances. Opt-in at build time (`--features vuio-core/radio`, or `vuio-core/web-ui`, whose Radio page runs the stations); internet radio from imported playlists works in every build.
-- **Multi-Provider Metadata Scraping (MediaInfo)** – Automatic metadata, poster artwork, ratings, and synopsis enrichment via TMDb, OMDb, TVmaze, MusicBrainz, Discogs, Last.fm, Genius, AniList, Jikan, and Kitsu. Part of the web interface build (`--features vuio-core/web-ui`); the default build never leaves your network.
+- **Live Radio Broadcasting & P2P Tuner** – Broadcast continuous radio stations from folder selections with synchronous playout clock and P2P peer station discovery across local VuIO instances. Opt-in at build time (`--features vuio-core/radio`, run from the dashboard's Radio tab); internet radio from imported playlists works in every build.
+- **Multi-Provider Metadata Scraping (MediaInfo)** – Automatic metadata, poster artwork, ratings, and synopsis enrichment via TMDb, OMDb, TVmaze, MusicBrainz, Discogs, Last.fm, Genius, AniList, Jikan, and Kitsu. Opt-in at build time (`--features vuio-core/mediainfo`); the default build never leaves your network.
 - **On-the-Fly WebVTT Subtitle Conversion** – Auto-detects sidecar SRT subtitles and transforms them dynamically to WebVTT for browser and cast playback with zero disk writes.
 - **HLS Video Streaming & In-Browser Player** – Master playlist generation with segmented HLS streaming (`/media/{id}/hls/master.m3u8`), Plyr video player, and sticky audio player.
 - **Observability & Log Streaming** – Native Kubernetes HA probes (`/healthz`, `/readyz`), Prometheus exposition metrics (`/metrics`), and HTTP log streaming (`/logs`) for Grafana Loki/Alloy.
@@ -88,7 +88,7 @@ Explore the detailed documentation guides for full installation, configuration, 
 | Guide | Description |
 |---|---|
 | 📖 **[Installation Guide](docs/install.md)** | Complete installation instructions for Linux (APT, DNF, APK, Pacman, static binaries), macOS, Windows, Docker, Kubernetes, FreeBSD, and Systemd. |
-| 🖥️ **[Web Interface & Dashboard](docs/web-ui.md)** | Modern Svelte web UI (`:8090`), built-in dashboard (`:8080`), media players, casting controls, and in-browser settings admin. |
+| 🖥️ **Dashboard** | Built-in dashboard (`:8080`), media players, casting controls, and in-browser settings admin. |
 | ⚙️ **[Configuration Guide](docs/configuration.md)** | Full TOML configuration reference (`config.toml`), live hot-reload vs restart behavior, and metadata provider API keys. |
 | 🐳 **[Docker Deployment](docs/docker.md)** | Docker Compose setups, single/multi/NFS volume mounting, network modes, and full environment variables table. |
 | ☸️ **[Kubernetes & Helm](docs/kubernetes.md)** | Helm 3 chart deployment, host networking for SSDP multicast discovery, and persistent storage. |
@@ -140,7 +140,6 @@ vuio --update
 Contributions are welcome! Please ensure cross-platform compatibility is maintained across Linux, macOS, and Windows.
 
 - **Backend & Core**: Rust workspace (`crates/vuio-core`, `crates/vuio-cli`, `crates/vuio-cast`).
-- **Web Interface**: Developed in its own repository at [vuiodev/vuio-web](https://github.com/vuiodev/vuio-web). The built bundle (`crates/vuio-web/dist`) is refreshed via `./scripts/build-web.sh`.
 
 ---
 

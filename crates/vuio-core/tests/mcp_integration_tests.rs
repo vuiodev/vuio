@@ -26,8 +26,7 @@ use vuio_core::database::{DatabaseManager, MediaFile, MediaRepository};
 use vuio_core::platform::filesystem::create_platform_filesystem_manager;
 use vuio_core::platform::PlatformInfo;
 use vuio_core::state::AppState;
-use vuio_core::web::diagnostics::WebHandlerMetrics;
-use vuio_core::web::{create_router, Surface};
+use vuio_core::web::{create_router, diagnostics::WebHandlerMetrics};
 
 const PROTOCOL_VERSION: &str = "2026-07-28";
 const TEST_TOKEN: &str = "Bearer test-management-token-which-is-long-enough";
@@ -238,7 +237,7 @@ async fn an_agent_can_discover_search_and_build_a_playlist() {
         ))
         .await
         .unwrap();
-    let router = create_router(state, Surface::Primary);
+    let router = create_router(state);
 
     // server/discover replaces the initialize handshake.
     let discover = body_json(
@@ -367,7 +366,7 @@ async fn an_agent_can_discover_search_and_build_a_playlist() {
 )]
 async fn mirrored_headers_must_agree_with_the_body() {
     let (_temp, state) = make_test_state().await;
-    let router = create_router(state, Surface::Primary);
+    let router = create_router(state);
 
     // Mcp-Method says one thing, the body another.
     let mismatch = router
@@ -433,7 +432,7 @@ async fn mirrored_headers_must_agree_with_the_body() {
 )]
 async fn an_unsupported_version_is_answered_with_the_supported_list() {
     let (_temp, state) = make_test_state().await;
-    let router = create_router(state, Surface::Primary);
+    let router = create_router(state);
 
     let response = router
         .oneshot(
@@ -488,7 +487,7 @@ async fn a_client_on_the_initialize_era_completes_the_handshake() {
         ))
         .await
         .unwrap();
-    let router = create_router(state, Surface::Primary);
+    let router = create_router(state);
 
     // 1. initialize — no MCP-Protocol-Version header at all, because the
     //    revision that introduced it is newer than the one being asked for.
@@ -610,7 +609,7 @@ async fn a_client_on_the_initialize_era_completes_the_handshake() {
 )]
 async fn ping_answers_on_the_legacy_era_and_not_on_the_modern_one() {
     let (_temp, state) = make_test_state().await;
-    let router = create_router(state, Surface::Primary);
+    let router = create_router(state);
 
     let legacy = router
         .clone()
@@ -640,7 +639,7 @@ async fn ping_answers_on_the_legacy_era_and_not_on_the_modern_one() {
 )]
 async fn an_unknown_method_is_a_404_with_a_json_rpc_error() {
     let (_temp, state) = make_test_state().await;
-    let router = create_router(state, Surface::Primary);
+    let router = create_router(state);
 
     let response = router
         .oneshot(mcp_request(plain(1, "resources/list")))
@@ -659,7 +658,7 @@ async fn an_unknown_method_is_a_404_with_a_json_rpc_error() {
 )]
 async fn get_and_delete_on_the_endpoint_are_refused() {
     let (_temp, state) = make_test_state().await;
-    let router = create_router(state, Surface::Primary);
+    let router = create_router(state);
 
     for request in [Request::get("/mcp"), Request::delete("/mcp")] {
         let response = router
@@ -686,7 +685,7 @@ async fn get_and_delete_on_the_endpoint_are_refused() {
 )]
 async fn a_foreign_origin_is_refused_but_an_absent_one_is_not() {
     let (_temp, state) = make_test_state().await;
-    let router = create_router(state, Surface::Primary);
+    let router = create_router(state);
 
     let foreign = router
         .clone()
@@ -739,7 +738,7 @@ async fn a_foreign_origin_is_refused_but_an_absent_one_is_not() {
 )]
 async fn a_notification_is_accepted_without_a_response() {
     let (_temp, state) = make_test_state().await;
-    let router = create_router(state, Surface::Primary);
+    let router = create_router(state);
 
     let response = router
         .oneshot(
@@ -773,7 +772,7 @@ async fn read_only_mode_refuses_a_mutating_tool_by_name() {
     let config = Arc::new(config);
     state.config = config.clone();
     state.live_config = Arc::new(vuio_core::state::LiveConfig::new(config));
-    let router = create_router(state, Surface::Primary);
+    let router = create_router(state);
 
     let list = body_json(
         router
@@ -810,7 +809,7 @@ async fn read_only_mode_refuses_a_mutating_tool_by_name() {
 )]
 async fn browsing_outside_the_configured_roots_is_refused() {
     let (_temp, state) = make_test_state().await;
-    let router = create_router(state, Surface::Primary);
+    let router = create_router(state);
 
     let response = body_json(
         router
@@ -835,7 +834,7 @@ async fn browsing_outside_the_configured_roots_is_refused() {
 )]
 async fn post_endpoints_enforce_tiered_body_limits() {
     let (_temp, state) = make_test_state().await;
-    let router = create_router(state, Surface::Primary);
+    let router = create_router(state);
 
     let soap_response = router
         .clone()

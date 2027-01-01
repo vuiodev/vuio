@@ -88,10 +88,6 @@ pub(super) fn default_transcode_max_concurrent() -> usize {
     100
 }
 
-pub(super) fn default_web_ui_port() -> u16 {
-    8090
-}
-
 /// The providers that need no account. Everything else stays off until the
 /// operator supplies a credential, so the default configuration cannot produce a
 /// run that fails half its lookups on 401.
@@ -208,8 +204,6 @@ pub struct AppConfig {
     #[serde(default)]
     pub mediainfo: MediaInfoConfig,
     #[serde(default)]
-    pub web_ui: WebUiConfig,
-    #[serde(default)]
     pub mcp: McpConfig,
     #[serde(default)]
     pub transcode: TranscodeConfig,
@@ -218,7 +212,7 @@ pub struct AppConfig {
 /// The Model Context Protocol server, which lets an AI agent browse, search and
 /// cast the library.
 ///
-/// Defaulted as a whole, like `[management]` and `[web_ui]`: a config file
+/// Defaulted as a whole, like `[management]`: a config file
 /// written before this existed has no `[mcp]` table and must keep loading, with
 /// the behaviour it had then.
 ///
@@ -253,7 +247,7 @@ impl Default for McpConfig {
 
 /// Decoding AC-3, E-AC-3 and DTS for renderers that cannot play them.
 ///
-/// Defaulted as a whole, like `[mcp]` and `[web_ui]`: a config file written
+/// Defaulted as a whole, like `[mcp]`: a config file written
 /// before this existed has no `[transcode]` table and must keep loading.
 ///
 /// Parsed in every build, including one compiled without any decoder — the same
@@ -401,35 +395,6 @@ impl TranscodeMode {
             Self::Enabled => "enabled",
             Self::Forced => "forced",
             Self::Disabled => "disabled",
-        }
-    }
-}
-
-/// The second HTTP listener, carrying the Svelte browser interface.
-///
-/// Defaulted as a whole, like `[management]` and `[mediainfo]`: a config file
-/// written before this existed has no `[web_ui]` table and must keep loading.
-///
-/// It is a second front end, not a second server. The listener serves the same
-/// router over the same state as the main port, so the interface reaches the
-/// database through the same in-process handlers — there is no proxy between
-/// the two ports and nothing is duplicated but the socket.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct WebUiConfig {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    /// Deliberately not `server.port`: the two listeners would fight over the
-    /// address, and the validator rejects that rather than letting one of them
-    /// lose the race at startup.
-    #[serde(default = "default_web_ui_port")]
-    pub port: u16,
-}
-
-impl Default for WebUiConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            port: default_web_ui_port(),
         }
     }
 }

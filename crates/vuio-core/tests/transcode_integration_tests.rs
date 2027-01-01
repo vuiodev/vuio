@@ -24,8 +24,7 @@ use vuio_core::database::{DatabaseManager, MediaFile, MediaRepository};
 use vuio_core::platform::filesystem::create_platform_filesystem_manager;
 use vuio_core::platform::PlatformInfo;
 use vuio_core::state::AppState;
-use vuio_core::web::diagnostics::WebHandlerMetrics;
-use vuio_core::web::{create_router, Surface};
+use vuio_core::web::{create_router, diagnostics::WebHandlerMetrics};
 
 /// A real 48 kHz stereo AC-3 bitstream — the same ffmpeg-encoded 440 Hz sine the
 /// vendored decoder validates itself against. Using it here rather than a
@@ -162,7 +161,7 @@ async fn request(
     if let Some(range) = range {
         builder = builder.header(header::RANGE, range);
     }
-    let response = create_router(state.clone(), Surface::Primary)
+    let response = create_router(state.clone())
         .oneshot(builder.body(Body::empty()).unwrap())
         .await
         .unwrap();
@@ -235,7 +234,7 @@ async fn ac3_request(
     if let Some(range) = range {
         builder = builder.header(header::RANGE, range);
     }
-    let response = create_router(state.clone(), Surface::Primary)
+    let response = create_router(state.clone())
         .oneshot(builder.body(Body::empty()).unwrap())
         .await
         .unwrap();
@@ -473,7 +472,7 @@ async fn concurrent_transcodes_are_capped_rather_than_queued() {
         ..state
     };
 
-    let router = create_router(state.clone(), Surface::Primary);
+    let router = create_router(state.clone());
     let first = router
         .clone()
         .oneshot(
@@ -545,9 +544,13 @@ async fn browse_audio(state: &AppState) -> String {
         header::USER_AGENT,
         HeaderValue::from_static("DLNADOC/1.50 SEC_HHP_[TV]UE40D7000/1.0"),
     );
-    let response =
-        content_directory_control(State(state.clone()), headers, browse_request("audio/!all"))
-            .await;
+    let response = content_directory_control(
+        State(state.clone()),
+        None,
+        headers,
+        browse_request("audio/!all"),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     // DIDL is double-escaped inside the SOAP body; unescape enough to read it.
     String::from_utf8(
@@ -651,7 +654,7 @@ async fn with_the_feature_off_an_item_has_exactly_one_resource() {
 #[tokio::test]
 async fn the_aac_resource_streams_adts_without_claiming_to_be_seekable() {
     let (_temp, state, id) = library().await;
-    let response = create_router(state.clone(), Surface::Primary)
+    let response = create_router(state.clone())
         .oneshot(
             Request::builder()
                 .uri(format!("/media/{id}/transcode/audio.aac"))

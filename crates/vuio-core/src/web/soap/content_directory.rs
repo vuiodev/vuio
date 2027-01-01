@@ -164,11 +164,7 @@ impl ContentDirectoryHandler {
             };
 
             let requested_count = browse_page_limit(params);
-            let bookmarks = if matches!(
-                client,
-                crate::web::client::DlnaClientProfile::SamsungTv
-                    | crate::web::client::DlnaClientProfile::SamsungTvQ
-            ) {
+            let bookmarks = if client.uses_bookmarks() {
                 state.bookmarks.lock().await.snapshot()
             } else {
                 std::collections::HashMap::new()
@@ -386,10 +382,20 @@ impl ContentDirectoryHandler {
 
 pub async fn content_directory_control<D: DatabaseManager + 'static>(
     State(state): State<AppState<D>>,
+    peer: Option<axum::extract::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     headers: HeaderMap,
     body: String,
 ) -> Response {
-    let client = crate::web::client::detect_client(&headers);
+    // The peer address is the fallback identification for a client that
+    // sends none in its headers — the empty User-Agent of issue #79 — so
+    // the DIDL it is handed carries the subtitle advertisement for the set
+    // that is actually browsing. Optional because a caller invoking this
+    // handler directly, rather than through the listener, has no peer to
+    // name, and header detection alone is then all there is. Both wrappers
+    // deref, so this reads the `SocketAddr` straight through them.
+    let client = state
+        .dlna_client_profile(&headers, peer.as_ref().map(|peer| peer.ip()))
+        .await;
     crate::web::client::CURRENT_CLIENT.scope(client, async move {
         let action = match soap_action(&headers, &body) {
             Ok(action) => action,
@@ -399,6 +405,17 @@ pub async fn content_directory_control<D: DatabaseManager + 'static>(
             let mut params = parse_browse_params(&body);
             info!("Browse request - ObjectID: {}, BrowseFlag: {:?}, StartingIndex: {}, RequestedCount: {}",
                   params.object_id, params.browse_flag, params.starting_index, params.requested_count);
+
+            // A media item's own metadata — Samsung asks for the item it is
+            // about to play — is answered before the BASICVIEW container
+            // aliases below, because a file id of 1, 2 or 3 would otherwise be
+            // rewritten into the Music/Video/Pictures roots.
+            if params.browse_flag == BrowseFlag::Metadata {
+                if let Some(response) = handle_media_item_metadata(&params.object_id, &state).await
+                {
+                    return response;
+                }
+            }
 
             // Samsung BASICVIEW (X_GetFeatureList) advertises containers 1/2/3; some
             // firmwares (DCM10) use A/V/I. Rewrite to our real media roots so nested
@@ -411,7 +428,7 @@ pub async fn content_directory_control<D: DatabaseManager + 'static>(
             }
 
             // Samsung probes folders with BrowseMetadata and uses childCount to decide
-            // whether the folder is empty. Always answer with a single container.
+            // whether the folder is empty. Answer with a single container.
             if params.browse_flag == BrowseFlag::Metadata {
                 return handle_browse_metadata(&params, &state).await;
             }

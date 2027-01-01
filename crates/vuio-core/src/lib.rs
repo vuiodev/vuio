@@ -81,6 +81,7 @@ internal_modules!(
     casting,
     config,
     database,
+    device,
     error,
     http_client,
     lifecycle,

@@ -60,6 +60,7 @@ async fn browse_page(
     );
     let response = content_directory_control(
         State(state.clone()),
+        None,
         headers,
         browse_request(object_id, flag, start, count),
     )

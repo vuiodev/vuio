@@ -40,7 +40,7 @@
 
 use axum::{
     body::Body,
-    extract::{Path, Query, State},
+    extract::{ConnectInfo, Extension, Path, Query, State},
     http::{header, HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -56,7 +56,7 @@ use crate::{database::DatabaseManager, error::AppError, state::AppState};
 
 use std::sync::Arc;
 
-use super::streaming::media_id_from_path_segment;
+use super::streaming::{caption_info_url, media_id_from_path_segment};
 use super::video_streaming::{audio_tracks, parse_npt_start};
 
 /// How many chunks may sit between the muxer and the socket.
@@ -76,18 +76,23 @@ pub struct TsQuery {
 /// `GET`/`HEAD /media/{id}/transcode/video.ts`.
 pub async fn serve_transcoded_ts<D: DatabaseManager>(
     State(state): State<AppState<D>>,
+    peer: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
     Path(id): Path<String>,
     method: Method,
     Query(query): Query<TsQuery>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    super::client::log_renderer_request(
+    let client_profile = state
+        .dlna_client_profile(&headers, peer.as_ref().map(|peer| peer.ip()))
+        .await;
+    super::client::log_renderer_request_with_profile(
         &format!("/media/{id}/transcode/video.ts"),
         &method,
         &headers,
+        client_profile,
     );
     let began = std::time::Instant::now();
-    let (file_id, path, size, filename, info) = resolve(&state, &id).await?;
+    let (file_id, path, size, filename, info, subtitle_available) = resolve(&state, &id).await?;
     let inspected = began.elapsed();
     let video = browser_video_track(&info.tracks)
         .ok_or(AppError::NotFound)?
@@ -230,6 +235,11 @@ pub async fn serve_transcoded_ts<D: DatabaseManager>(
         // with less of a range than was asked for, and a decoder handed a
         // fragment of a packet can do nothing with it.
         .header(header::CONTENT_LENGTH, deliver);
+    if let Some(srt_url) =
+        caption_info_url(&state, &headers, client_profile, file_id, subtitle_available)
+    {
+        response = response.header("CaptionInfo.sec", srt_url);
+    }
     if is_range {
         response = response.header(
             header::CONTENT_RANGE,
@@ -546,6 +556,7 @@ type Resolved = (
     u64,
     String,
     crate::media::remux::FileInfo,
+    bool,
 );
 
 async fn resolve<D: DatabaseManager>(state: &AppState<D>, id: &str) -> Result<Resolved, AppError> {
@@ -564,7 +575,14 @@ async fn resolve<D: DatabaseManager>(state: &AppState<D>, id: &str) -> Result<Re
         debug!("cannot inspect {} for remuxing: {error}", file.filename);
         AppError::NotFound
     })?;
-    Ok((file_id, file.path, file.size, file.filename, info))
+    Ok((
+        file_id,
+        file.path,
+        file.size,
+        file.filename,
+        info,
+        file.subtitle_available,
+    ))
 }
 
 /// What this film's tracks cost it, measured once and then remembered.

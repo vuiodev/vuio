@@ -62,10 +62,9 @@ echo "Starting VuIO Crates.io publication sequence..."
 # -------------------------------------------------------------
 publish_crate "vuio-codec-core" ${DRY_RUN:+--allow-dirty}
 publish_crate "vuio-cast" ${DRY_RUN:+--allow-dirty}
-publish_crate "vuio-web" ${DRY_RUN:+--allow-dirty}
 
 if [ -z "$DRY_RUN" ]; then
-    wait_step "vuio-codec-core, vuio-cast, and vuio-web available on crates.io"
+    wait_step "vuio-codec-core and vuio-cast available on crates.io"
 fi
 
 # -------------------------------------------------------------

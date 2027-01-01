@@ -47,7 +47,10 @@ fn renderer_description_resolves_references_in_names() {
   <device>
     <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
     <friendlyName>Alex&apos;s TV &amp; Sound &#x1F4FA;</friendlyName>
+    <manufacturer>Panasonic Corporation</manufacturer>
     <modelName>VIERA &lt;2024&gt;</modelName>
+    <modelNumber>2k15MTK</modelNumber>
+    <modelDescription>UPnP Media Renderer 1.0</modelDescription>
     <UDN>uuid:4d696e69-444c-164e-9d41-b827eb000000</UDN>
     <serviceList>
       <service>
@@ -66,6 +69,9 @@ fn renderer_description_resolves_references_in_names() {
         Some(RendererDescription {
             friendly_name: "Alex's TV & Sound 📺".to_owned(),
             model_name: "VIERA <2024>".to_owned(),
+            model_number: "2k15MTK".to_owned(),
+            model_description: "UPnP Media Renderer 1.0".to_owned(),
+            manufacturer: "Panasonic Corporation".to_owned(),
             control_url: "/upnp/control?service=AVTransport&instance=0".to_owned(),
             udn: "uuid:4d696e69-444c-164e-9d41-b827eb000000".to_owned(),
         })

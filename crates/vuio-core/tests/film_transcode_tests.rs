@@ -161,7 +161,7 @@ use axum::{
     extract::ConnectInfo,
     http::{header, Method, Request, StatusCode},
 };
-use vuio_core::web::{create_router, Surface};
+use vuio_core::web::create_router;
 
 /// A scanned film, and the server over it.
 async fn scanned_film(seconds: f64) -> (tempfile::TempDir, vuio_core::state::AppState, i64) {
@@ -220,7 +220,7 @@ async fn get(
     if let Some(range) = range {
         builder = builder.header(header::RANGE, range);
     }
-    let response = create_router(state.clone(), Surface::Primary)
+    let response = create_router(state.clone())
         .oneshot(builder.body(Body::empty()).unwrap())
         .await
         .unwrap();
@@ -722,7 +722,7 @@ async fn video_mp4(
     if let Some(npt) = time_seek {
         builder = builder.header("TimeSeekRange.dlna.org", npt);
     }
-    let response = create_router(state.clone(), Surface::Primary)
+    let response = create_router(state.clone())
         .oneshot(builder.body(Body::empty()).unwrap())
         .await
         .unwrap();
@@ -924,7 +924,7 @@ async fn the_tail_a_renderer_probes_is_answered_without_producing_the_film() {
         .unwrap();
 
     let first = promised - 16;
-    let response = create_router(state.clone(), Surface::Primary)
+    let response = create_router(state.clone())
         .oneshot(
             Request::builder()
                 .method(Method::GET)
@@ -973,7 +973,7 @@ async fn the_tail_a_renderer_probes_is_answered_without_producing_the_film() {
 async fn a_byte_range_is_answered_from_the_beginning_rather_than_positionally() {
     let (_temp, state, id) = scanned_film(12.0).await;
 
-    let response = create_router(state.clone(), Surface::Primary)
+    let response = create_router(state.clone())
         .oneshot(
             Request::builder()
                 .method(Method::GET)
@@ -1021,7 +1021,7 @@ async fn only_a_range_request_is_answered_as_partial_content() {
     assert_eq!(status, StatusCode::PARTIAL_CONTENT);
     assert!(headers.contains_key("TimeSeekRange.dlna.org"));
 
-    let response = create_router(state.clone(), Surface::Primary)
+    let response = create_router(state.clone())
         .oneshot(
             Request::builder()
                 .method(Method::GET)
@@ -1187,7 +1187,7 @@ async fn each_soundtrack_carries_its_language_and_a_label() {
 #[tokio::test]
 async fn an_explicit_audio_track_index_carries_that_one_alone() {
     let (_temp, state, id) = multi_audio_state(6.0, 2).await;
-    let response = create_router(state.clone(), Surface::Primary)
+    let response = create_router(state.clone())
         .oneshot(
             Request::builder()
                 .method(Method::GET)
@@ -1552,10 +1552,7 @@ async fn browse_didl(state: &vuio_core::state::AppState) -> String {
         ))
         .body(Body::from(body))
         .unwrap();
-    let response = create_router(state.clone(), Surface::Primary)
-        .oneshot(request)
-        .await
-        .unwrap();
+    let response = create_router(state.clone()).oneshot(request).await.unwrap();
     let bytes = axum::body::to_bytes(response.into_body(), 8 * 1024 * 1024)
         .await
         .unwrap();
@@ -1741,7 +1738,7 @@ async fn video_ts(
     if let Some(range) = range {
         builder = builder.header(header::RANGE, range);
     }
-    let response = create_router(state.clone(), Surface::Primary)
+    let response = create_router(state.clone())
         .oneshot(builder.body(Body::empty()).unwrap())
         .await
         .unwrap();
@@ -1866,7 +1863,7 @@ async fn a_byte_offset_seeks_to_that_fraction_of_the_film() {
 #[tokio::test]
 async fn a_head_describes_the_transport_stream_without_producing_it() {
     let (_temp, state, id) = scanned_film(8.0).await;
-    let response = create_router(state.clone(), Surface::Primary)
+    let response = create_router(state.clone())
         .oneshot(
             Request::builder()
                 .method(Method::HEAD)
@@ -2926,4 +2923,94 @@ async fn a_genuine_seek_is_not_mistaken_for_a_probe() {
         pid != 0x1FFF
     });
     assert!(carries_film, "a seek to the middle produced only padding");
+}
+
+/// A discovered television keeps its profile on the transcoded resources too:
+/// the `CaptionInfo.sec` handshake a Samsung set needs is answered on
+/// `/transcode/video.ts` and `/transcode/video.mp4`, not only on the direct
+/// `/media/{id}` stream.
+#[tokio::test]
+async fn transcoded_video_answers_the_caption_handshake_for_a_discovered_tv() {
+    use vuio_core::casting::{
+        PairingStatus, PlaybackAction, RendererCapabilities, RendererDevice, RendererEndpoint,
+        RendererProtocol,
+    };
+
+    let (_temp, state, id) = scanned_film(6.0).await;
+    let film_path = state
+        .database
+        .get_file_location_by_id(id)
+        .await
+        .unwrap()
+        .unwrap()
+        .path;
+    std::fs::write(
+        film_path.with_extension("srt"),
+        "1\n00:00:00,000 --> 00:00:01,000\nHello\n",
+    )
+    .unwrap();
+    state
+        .database
+        .set_subtitle_available(&[id], true)
+        .await
+        .unwrap();
+
+    // Discovery found a Samsung set at the address the test peer uses.
+    let ip = "127.0.0.1";
+    let control_url = format!("http://{ip}:9197/upnp/control/AVTransport1");
+    let location_url = format!("http://{ip}:9197/upnp/description.xml");
+    state
+        .discovered_tvs
+        .replace(vec![RendererDevice {
+            id: "uuid:tvm".to_string(),
+            friendly_name: "Living Room".to_string(),
+            control_url: control_url.clone(),
+            location_url: location_url.clone(),
+            model_name: "UE49KS7000".to_string(),
+            model_number: "AllShare1.0".to_string(),
+            model_description: "Samsung TV DMR".to_string(),
+            manufacturer: "Samsung Electronics".to_string(),
+            protocol: RendererProtocol::Dlna,
+            pairing: PairingStatus::NotRequired,
+            capabilities: RendererCapabilities {
+                video: true,
+                audio: true,
+                image: true,
+                playlists: true,
+                controls: vec![PlaybackAction::Play],
+            },
+            endpoint: RendererEndpoint::Dlna {
+                control_url,
+                location_url,
+            },
+        }])
+        .await;
+
+    for uri in [
+        format!("/media/{id}/transcode/video.ts"),
+        format!("/media/{id}/transcode/video.mp4"),
+    ] {
+        let response = create_router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method(Method::HEAD)
+                    .uri(&uri)
+                    .extension(ConnectInfo::<std::net::SocketAddr>(
+                        "127.0.0.1:50000".parse().unwrap(),
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        let caption = response
+            .headers()
+            .get("captioninfo.sec")
+            .and_then(|value| value.to_str().ok());
+        assert!(
+            caption.is_some_and(|url| url.ends_with(&format!("/media/{id}/subtitle"))),
+            "{uri}: {caption:?}"
+        );
+    }
 }

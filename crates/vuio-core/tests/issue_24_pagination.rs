@@ -50,6 +50,7 @@ async fn browse(state: AppState, object_id: &str, start: u32, count: u32) -> Str
     );
     let response = content_directory_control(
         State(state),
+        None,
         headers,
         browse_request(object_id, start, count),
     )
