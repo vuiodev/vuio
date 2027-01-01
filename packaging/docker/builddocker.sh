@@ -1,6 +1,6 @@
 export GITHUB_ORG="vuiodev"
 export IMAGE_NAME="vuio"
-export VERSION_TAG="v0.0.57"
+export VERSION_TAG="v0.0.58"
 
 docker login ghcr.io
 
