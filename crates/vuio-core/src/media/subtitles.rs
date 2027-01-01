@@ -203,14 +203,38 @@ pub struct SubtitleTrack {
 }
 
 #[derive(Debug, Clone)]
+struct StemToken {
+    text: String,
+    in_bracket: bool,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Debug, Clone)]
+struct ParsedEpisode {
+    title_tokens: Vec<String>,
+    season: Option<u32>,
+    episode: u32,
+    all_tokens: Vec<String>,
+    after_marker: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
 struct CatalogFile {
     path: PathBuf,
     stem: String,
     stem_key: String,
     folder_language: Option<String>,
     folder_flags: FolderFlags,
-    /// 0 = beside the media; 1+ = inside a subtitle folder.
+    /// 0 = beside the media; 1+ = inside a subtitle folder or subfolder.
     depth: usize,
+    /// Top-level directory below the media directory this file lives in.
+    branch: Option<PathBuf>,
+    /// Whether that top-level directory tree contains another media file, so
+    /// single-video fallback must not steal its subtitles.
+    branch_has_media: bool,
+    hidden: bool,
+    episode: Option<ParsedEpisode>,
 }
 
 /// Index of the `.srt` files reachable from one media directory, reusable for
@@ -218,21 +242,197 @@ struct CatalogFile {
 #[derive(Debug, Clone, Default)]
 pub struct DirectorySubtitles {
     files: Vec<CatalogFile>,
+    root_media_count: usize,
+    single_media_name: Option<String>,
+    /// The common show title of the directory's media files, when they all
+    /// identify the same show. Lets `01.en.srt`-style number-only subtitles
+    /// match that show's episode without matching another show in the folder.
+    single_show_title: Option<Vec<String>>,
+}
+
+struct EntryInfo {
+    name: String,
+    path: PathBuf,
+    is_directory: bool,
+    is_media: bool,
+    is_subtitle: bool,
+}
+
+async fn inspect_entry(entry: tokio::fs::DirEntry) -> Option<EntryInfo> {
+    let name = entry.file_name().to_string_lossy().into_owned();
+    let file_type = entry.file_type().await.ok()?;
+    let path = entry.path();
+    let target_metadata = if file_type.is_symlink() {
+        tokio::fs::metadata(&path).await.ok()
+    } else {
+        None
+    };
+    let is_directory = file_type.is_dir() || target_metadata.as_ref().is_some_and(|m| m.is_dir());
+    if is_directory {
+        return Some(EntryInfo {
+            name,
+            path,
+            is_directory: true,
+            is_media: false,
+            is_subtitle: false,
+        });
+    }
+    let has_content = match target_metadata {
+        Some(metadata) => metadata.is_file() && metadata.len() > 0,
+        None if file_type.is_file() => entry
+            .metadata()
+            .await
+            .is_ok_and(|metadata| metadata.len() > 0),
+        None => false,
+    };
+    let is_subtitle = has_content && is_srt_file_name(&name);
+    let is_media = has_content && is_audio_video_file_name(&name);
+    Some(EntryInfo {
+        name,
+        path,
+        is_directory: false,
+        is_media,
+        is_subtitle,
+    })
+}
+
+fn is_audio_video_file_name(name: &str) -> bool {
+    let Some(extension) = Path::new(name).extension().and_then(|value| value.to_str()) else {
+        return false;
+    };
+    let mime = crate::platform::filesystem::get_mime_type_for_extension(extension);
+    mime.starts_with("video/") || (mime.starts_with("audio/") && mime != "audio/radio")
+}
+
+fn catalog_file(
+    entry: &EntryInfo,
+    depth: usize,
+    language: Option<String>,
+    flags: FolderFlags,
+    branch: Option<PathBuf>,
+) -> Option<CatalogFile> {
+    if !entry.is_subtitle {
+        return None;
+    }
+    let stem = Path::new(&entry.name).file_stem()?.to_str()?.to_owned();
+    let stem_key = fold_name(&stem);
+    let episode = parse_episode(&stem);
+    Some(CatalogFile {
+        path: entry.path.clone(),
+        stem,
+        stem_key,
+        folder_language: language,
+        folder_flags: flags,
+        depth,
+        branch,
+        branch_has_media: false,
+        hidden: entry.name.starts_with('.'),
+        episode,
+    })
 }
 
 impl DirectorySubtitles {
     /// Read the media directory and its subtitle subfolders once.
     pub async fn load(directory: &Path) -> Self {
         let mut files = Vec::new();
-        let mut pending: VecDeque<(PathBuf, usize, Option<String>, FolderFlags)> = VecDeque::new();
-        pending.push_back((directory.to_path_buf(), 0, None, FolderFlags::default()));
+        let mut root_media_names = Vec::new();
+        let mut root_dirs: Vec<(PathBuf, String)> = Vec::new();
         let mut visited_directories = HashSet::new();
         if let Ok(canonical) = tokio::fs::canonicalize(directory).await {
             visited_directories.insert(canonical);
         }
         let mut inspected = 0usize;
 
-        while let Some((current, depth, language, flags)) = pending.pop_front() {
+        let mut entries = match tokio::fs::read_dir(directory).await {
+            Ok(entries) => entries,
+            Err(_) => return Self::default(),
+        };
+        loop {
+            if inspected >= MAX_SCAN_ENTRIES {
+                break;
+            }
+            let entry = match entries.next_entry().await {
+                Ok(Some(entry)) => entry,
+                _ => break,
+            };
+            inspected += 1;
+            let Some(info) = inspect_entry(entry).await else {
+                continue;
+            };
+            if info.name.starts_with('.') && info.is_directory {
+                continue;
+            }
+            if info.name.starts_with("._") {
+                continue;
+            }
+            if info.is_directory {
+                root_dirs.push((info.path, info.name));
+                continue;
+            }
+            if info.is_media {
+                root_media_names.push(info.name);
+                continue;
+            }
+            if let Some(file) = catalog_file(
+                &info,
+                0,
+                None,
+                FolderFlags::default(),
+                None,
+            ) {
+                files.push(file);
+            }
+        }
+
+        let root_media_count = root_media_names.len();
+        let mut common_title: Option<Vec<String>> = None;
+        let mut mixed_titles = false;
+        for name in &root_media_names {
+            let Some(stem) = Path::new(name).file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let Some(episode) = parse_episode(stem) else {
+                continue;
+            };
+            if episode.title_tokens.is_empty() {
+                continue;
+            }
+            match &common_title {
+                Some(existing) if *existing != episode.title_tokens => mixed_titles = true,
+                Some(_) => {}
+                None => common_title = Some(episode.title_tokens),
+            }
+        }
+        let single_show_title = if mixed_titles { None } else { common_title };
+        let single_media_name = if root_media_count == 1 {
+            root_media_names.into_iter().next()
+        } else {
+            None
+        };
+        let single_media_folder = root_media_count == 1;
+
+        // Only descend into subtitle folders by name in multi-media folders.
+        // With one media file in this directory, every subfolder may hold its
+        // subtitles (`Subs/`, `English/`, an arbitrary `Extras/` etc).
+        let mut pending: VecDeque<(PathBuf, usize, Option<String>, FolderFlags, PathBuf)> =
+            VecDeque::new();
+        for (path, name) in root_dirs {
+            let parsed = parse_directory_labels(&name);
+            let subtitle_folder = is_subtitle_directory_name(&name);
+            if !subtitle_folder && parsed.language.is_none() && !single_media_folder {
+                continue;
+            }
+            if let Ok(canonical) = tokio::fs::canonicalize(&path).await {
+                if !visited_directories.insert(canonical) {
+                    continue;
+                }
+            }
+            let branch = path.clone();
+            pending.push_back((path, 1, parsed.language, parsed.flags, branch));
+        }
+
+        let mut media_branches = HashSet::new();
+        while let Some((current, depth, language, flags, branch)) = pending.pop_front() {
             if inspected >= MAX_SCAN_ENTRIES {
                 break;
             }
@@ -249,92 +449,86 @@ impl DirectorySubtitles {
                     _ => break,
                 };
                 inspected += 1;
-                let name = entry.file_name().to_string_lossy().into_owned();
-                let file_type = match entry.file_type().await {
-                    Ok(file_type) => file_type,
-                    Err(_) => continue,
+                let Some(info) = inspect_entry(entry).await else {
+                    continue;
                 };
-                let path = entry.path();
-                // Resolve symlinks just enough to know whether they point at a
-                // file or a directory. Symlink directory loops are stopped by
-                // the canonical-path visited set below.
-                let target_metadata = if file_type.is_symlink() {
-                    tokio::fs::metadata(&path).await.ok()
-                } else {
-                    None
-                };
-                let is_directory =
-                    file_type.is_dir() || target_metadata.as_ref().is_some_and(|m| m.is_dir());
-                if is_directory {
-                    // Hidden directories are system or trash folders, never a
-                    // subtitle folder; a symlinked directory is still followed
-                    // when its name qualifies.
-                    if name.starts_with('.') || depth >= MAX_SUBTITLE_DEPTH {
+                if info.name.starts_with('.') && info.is_directory {
+                    continue;
+                }
+                if info.name.starts_with("._") {
+                    continue;
+                }
+                if info.is_directory {
+                    if depth >= MAX_SUBTITLE_DEPTH {
                         continue;
                     }
-                    let parsed = parse_directory_labels(&name);
-                    if depth == 0 {
-                        let subtitle_folder = is_subtitle_directory_name(&name);
-                        if !subtitle_folder && parsed.language.is_none() {
-                            continue;
-                        }
-                    }
-                    if let Ok(canonical) = tokio::fs::canonicalize(&path).await {
+                    let parsed = parse_directory_labels(&info.name);
+                    if let Ok(canonical) = tokio::fs::canonicalize(&info.path).await {
                         if !visited_directories.insert(canonical) {
                             continue;
                         }
                     }
                     pending.push_back((
-                        path,
+                        info.path,
                         depth + 1,
                         parsed.language.or(language.clone()),
                         flags.merge(parsed.flags),
+                        branch.clone(),
                     ));
                     continue;
                 }
-                // macOS AppleDouble `._*` files are metadata, not subtitles.
-                if name.starts_with("._") {
+                if info.is_media {
+                    media_branches.insert(branch.clone());
                     continue;
                 }
-                if !is_srt_file_name(&name) {
-                    continue;
-                }
-                let has_content = match target_metadata {
-                    Some(metadata) => metadata.is_file() && metadata.len() > 0,
-                    None if file_type.is_file() => entry
-                        .metadata()
-                        .await
-                        .is_ok_and(|metadata| metadata.len() > 0),
-                    None => false,
-                };
-                if !has_content {
-                    continue;
-                }
-                let Some(stem) = Path::new(&name).file_stem().and_then(|s| s.to_str()) else {
-                    continue;
-                };
-                files.push(CatalogFile {
-                    path,
-                    stem: stem.to_owned(),
-                    stem_key: fold_name(stem),
-                    folder_language: language.clone(),
-                    folder_flags: flags,
+                if let Some(file) = catalog_file(
+                    &info,
                     depth,
-                });
+                    language.clone(),
+                    flags,
+                    Some(branch.clone()),
+                ) {
+                    files.push(file);
+                }
             }
         }
-        Self { files }
+        for file in &mut files {
+            file.branch_has_media = file
+                .branch
+                .as_ref()
+                .is_some_and(|branch| media_branches.contains(branch));
+        }
+        Self {
+            files,
+            root_media_count,
+            single_media_name,
+            single_show_title,
+        }
+    }
+
+    /// Whether the media directory itself holds exactly one audio/video file,
+    /// which enables linking all subtitles in it (and its subfolders) to that
+    /// file. Used by the watcher to know whether an arbitrary ancestor folder
+    /// needs its media flags recomputed.
+    pub fn has_single_root_media(&self) -> bool {
+        self.root_media_count == 1
+    }
+
+    fn fallback_active_for(&self, media_path: &Path) -> bool {
+        match self.root_media_count {
+            0 => true,
+            1 => {
+                let filename = media_path.file_name().and_then(|name| name.to_str());
+                filename.is_some() && self.single_media_name.as_deref() == filename
+            }
+            _ => false,
+        }
     }
 
     fn media_names(media_path: &Path) -> Option<(&str, String, &str, String)> {
         let filename = media_path.file_name().and_then(|name| name.to_str())?;
         let stem = Path::new(filename).file_stem().and_then(|stem| stem.to_str())?;
-        Some((
-            stem,
-            fold_name(stem),
-            filename,
-            fold_name(filename),
-        ))
+        Some((stem, fold_name(stem), filename, fold_name(filename)))
     }
 
     /// All sidecars matching `media_path`, best first.
@@ -342,42 +536,83 @@ impl DirectorySubtitles {
         let Some((stem, stem_key, filename, filename_key)) = Self::media_names(media_path) else {
             return Vec::new();
         };
+        let media_episode = parse_episode(stem);
+        let fallback_active = self.fallback_active_for(media_path);
+        let media_hidden = filename.starts_with('.');
 
         let mut scored = Vec::new();
         for file in &self.files {
+            let mut labels: Option<(ParsedLabels, bool, bool, bool, bool)> = None;
             // Prefer matching the media stem (`Movie.en.srt`) and also accept
             // names that keep the media extension (`Movie.mkv.en.srt`).
-            let target = match_candidate(
+            if let Some((parsed, exact_stem, raw_exact)) = match_candidate(
                 &file.stem,
                 &file.stem_key,
                 stem,
                 &stem_key,
                 filename,
                 &filename_key,
-            );
-            let Some((parsed, exact_stem, raw_exact)) = target else {
+            ) {
+                labels = Some((parsed, exact_stem, raw_exact, true, false));
+            } else if let (Some(media_episode), Some(candidate_episode)) =
+                (&media_episode, &file.episode)
+            {
+                if episodes_match(
+                    media_episode,
+                    candidate_episode,
+                    self.single_show_title.as_deref(),
+                ) {
+                    let parsed = episode_labels(candidate_episode);
+                    labels = Some((parsed, false, false, true, false));
+                }
+            }
+            let hidden_fallback = file.hidden && !media_hidden;
+            if labels.is_none()
+                && fallback_active
+                && !file.branch_has_media
+                && !hidden_fallback
+            {
+                // A folder with one video and many subtitle files: every srt
+                // beside it (or in one of its subfolders) belongs to that video.
+                let parsed = parse_labels_loose(&file.stem);
+                let generic = parsed.language.is_none()
+                    && !parsed.flags.forced
+                    && !parsed.flags.hearing_impaired
+                    && file.folder_language.is_none()
+                    && !file.folder_flags.forced
+                    && !file.folder_flags.hearing_impaired;
+                labels = Some((parsed, false, false, false, generic));
+            }
+            let Some((parsed, exact_stem, raw_exact, matched, generic_fallback)) = labels else {
                 continue;
             };
             let language = parsed.language.or_else(|| file.folder_language.clone());
             let flags = FolderFlags {
                 forced: parsed.flags.forced || file.folder_flags.forced,
-                hearing_impaired: parsed.flags.hearing_impaired || file.folder_flags.hearing_impaired,
+                hearing_impaired: parsed.flags.hearing_impaired
+                    || file.folder_flags.hearing_impaired,
+            };
+            let label = if generic_fallback {
+                file.stem.clone()
+            } else {
+                make_label(language.as_deref(), flags)
             };
             let track = SubtitleTrack {
                 path: file.path.clone(),
                 language: language.clone(),
-                label: make_label(language.as_deref(), flags),
+                label,
                 forced: flags.forced,
                 hearing_impaired: flags.hearing_impaired,
             };
             let language_rank = match language.as_deref() {
-                None => 0u8,
-                Some("en") => 1,
-                Some(_) => 2,
+                Some("en") => 0u8,
+                Some(_) => 1,
+                None => 2,
             };
             scored.push((
                 (
                     track.forced,
+                    !matched,
                     file.depth,
                     !exact_stem,
                     language_rank,
@@ -399,8 +634,11 @@ impl DirectorySubtitles {
         let Some((stem, stem_key, filename, filename_key)) = Self::media_names(media_path) else {
             return false;
         };
+        let media_episode = parse_episode(stem);
+        let fallback_active = self.fallback_active_for(media_path);
+        let media_hidden = filename.starts_with('.');
         self.files.iter().any(|file| {
-            match_candidate(
+            if match_candidate(
                 &file.stem,
                 &file.stem_key,
                 stem,
@@ -409,6 +647,21 @@ impl DirectorySubtitles {
                 &filename_key,
             )
             .is_some()
+            {
+                return true;
+            }
+            if let (Some(media_episode), Some(candidate_episode)) =
+                (&media_episode, &file.episode)
+            {
+                if episodes_match(
+                    media_episode,
+                    candidate_episode,
+                    self.single_show_title.as_deref(),
+                ) {
+                    return true;
+                }
+            }
+            fallback_active && !file.branch_has_media && (!file.hidden || media_hidden)
         })
     }
 }
@@ -461,19 +714,39 @@ pub fn is_subtitle_path(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("srt"))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AffectedMediaDirectory {
+    pub path: PathBuf,
+    /// True for arbitrary ancestor folders only relevant when they hold a
+    /// single media file (fallback linking). Recognised subtitle folders and
+    /// the sidecar's own directory are always refreshed.
+    pub requires_single_media: bool,
+}
+
 /// Media directories whose subtitle flags may change when `path` changes.
 ///
 /// For an `.srt` this is its own directory plus the media directory above any
-/// subtitle/language folder it sits in. For a directory event it walks the
-/// directory and its ancestors, so creating, deleting or renaming `Subs/` or
-/// `Subs/English/` refreshes the media beside it. The search is bounded by
-/// [`MAX_SUBTITLE_DEPTH`].
-pub fn media_directories_for_subtitle_path(path: &Path, is_directory: bool) -> Vec<PathBuf> {
+/// subtitle/language folder it sits in, and candidate ancestors that may hold
+/// a single media file whose fallback links subtitles from arbitrary
+/// subfolders. For a directory event it walks the directory and its ancestors,
+/// so creating, deleting or renaming `Subs/` or `Subs/English/` refreshes the
+/// media beside it. The search is bounded by [`MAX_SUBTITLE_DEPTH`].
+pub fn media_directories_for_subtitle_path(
+    path: &Path,
+    is_directory: bool,
+) -> Vec<AffectedMediaDirectory> {
     let mut directories = Vec::new();
-    let mut seen = HashSet::new();
-    let mut add = |directory: PathBuf| {
-        if seen.insert(directory.clone()) {
-            directories.push(directory);
+    let mut add = |directory: PathBuf, requires_single_media: bool| {
+        if let Some(existing) = directories
+            .iter_mut()
+            .find(|entry: &&mut AffectedMediaDirectory| entry.path == directory)
+        {
+            existing.requires_single_media &= requires_single_media;
+        } else {
+            directories.push(AffectedMediaDirectory {
+                path: directory,
+                requires_single_media,
+            });
         }
     };
 
@@ -486,10 +759,8 @@ pub fn media_directories_for_subtitle_path(path: &Path, is_directory: bool) -> V
             };
             let relevant = is_subtitle_directory_name(name)
                 || parse_directory_labels(name).language.is_some();
-            if relevant {
-                if let Some(parent) = dir.parent() {
-                    add(parent.to_path_buf());
-                }
+            if let Some(parent) = dir.parent() {
+                add(parent.to_path_buf(), !relevant);
             }
             current = dir.parent();
         }
@@ -497,18 +768,17 @@ pub fn media_directories_for_subtitle_path(path: &Path, is_directory: bool) -> V
         let Some(parent) = path.parent() else {
             return directories;
         };
-        add(parent.to_path_buf());
+        add(parent.to_path_buf(), false);
         let mut current = Some(parent);
         for _ in 0..=MAX_SUBTITLE_DEPTH {
             let Some(dir) = current else { break };
             let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
                 break;
             };
-            if is_subtitle_directory_name(name) || parse_directory_labels(name).language.is_some()
-            {
-                if let Some(grandparent) = dir.parent() {
-                    add(grandparent.to_path_buf());
-                }
+            let relevant = is_subtitle_directory_name(name)
+                || parse_directory_labels(name).language.is_some();
+            if let Some(grandparent) = dir.parent() {
+                add(grandparent.to_path_buf(), !relevant);
             }
             current = dir.parent();
         }
@@ -737,6 +1007,412 @@ fn parse_directory_labels(name: &str) -> ParsedLabels {
     parse_labels(name).unwrap_or_default()
 }
 
+fn tokenize_stem(value: &str) -> Vec<StemToken> {
+    let folded = fold_name(value);
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut start = 0usize;
+    let mut bracket_depth = 0usize;
+    let flush = |current: &mut String,
+                 start: usize,
+                 end: usize,
+                 bracket_depth: usize,
+                 tokens: &mut Vec<StemToken>| {
+        if !current.is_empty() {
+            tokens.push(StemToken {
+                text: std::mem::take(current),
+                in_bracket: bracket_depth > 0,
+                start,
+                end,
+            });
+        }
+    };
+    for (offset, character) in folded.char_indices() {
+        match character {
+            '(' | '[' | '{' => {
+                flush(&mut current, start, offset, bracket_depth, &mut tokens);
+                bracket_depth += 1;
+            }
+            ')' | ']' | '}' => {
+                flush(&mut current, start, offset, bracket_depth, &mut tokens);
+                bracket_depth = bracket_depth.saturating_sub(1);
+            }
+            value if value.is_alphanumeric() => {
+                if current.is_empty() {
+                    start = offset;
+                }
+                current.push(value);
+            }
+            _ => flush(&mut current, start, offset, bracket_depth, &mut tokens),
+        }
+    }
+    flush(
+        &mut current,
+        start,
+        folded.len(),
+        bracket_depth,
+        &mut tokens,
+    );
+    tokens
+}
+
+fn char_after_skipping_spaces(text: &str, end: usize) -> Option<char> {
+    text.get(end..)?
+        .chars()
+        .find(|character| !character.is_whitespace())
+}
+
+fn char_before_skipping_spaces(text: &str, start: usize) -> Option<char> {
+    text.get(..start)?
+        .chars()
+        .rev()
+        .find(|character| !character.is_whitespace())
+}
+
+fn is_episode_dash(character: char) -> bool {
+    matches!(character, '-' | '–' | '—' | '~')
+}
+
+fn parse_number_token(token: &str) -> Option<u32> {
+    if token.is_empty() || token.len() > 3 || !token.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    token.parse().ok()
+}
+
+fn parse_sxe(token: &str) -> Option<(u32, u32)> {
+    let rest = token.strip_prefix('s')?;
+    let (season, episode_part) = rest.split_once('e')?;
+    if season.is_empty()
+        || season.len() > 3
+        || !season.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let episode_digits: String = episode_part
+        .chars()
+        .take_while(|character| character.is_ascii_digit())
+        .collect();
+    if episode_digits.is_empty() || episode_digits.len() > 3 {
+        return None;
+    }
+    Some((season.parse().ok()?, episode_digits.parse().ok()?))
+}
+
+fn parse_nx(token: &str) -> Option<(u32, u32)> {
+    let (season, episode) = token.split_once('x')?;
+    if season.is_empty()
+        || season.len() > 2
+        || !season.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let episode_digits: String = episode
+        .chars()
+        .take_while(|character| character.is_ascii_digit())
+        .collect();
+    if episode_digits.is_empty() || episode_digits.len() > 3 {
+        return None;
+    }
+    Some((season.parse().ok()?, episode_digits.parse().ok()?))
+}
+
+fn parse_e(token: &str) -> Option<u32> {
+    let digits = token.strip_prefix('e')?;
+    if digits.is_empty() || digits.len() > 3 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+fn parse_standalone_episode(token: &str) -> Option<u32> {
+    if let Some(number) = parse_number_token(token) {
+        return Some(number);
+    }
+    let digits: String = token
+        .chars()
+        .take_while(|character| character.is_ascii_digit())
+        .collect();
+    if digits.is_empty() || digits.len() > 3 {
+        return None;
+    }
+    let rest = token.strip_prefix(&digits)?;
+    let version = rest.strip_prefix('v')?;
+    if !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()) {
+        digits.parse().ok()
+    } else {
+        None
+    }
+}
+
+fn is_release_token(token: &str) -> bool {
+    matches!(
+        token,
+        "1080p"
+            | "720p"
+            | "2160p"
+            | "480p"
+            | "576p"
+            | "4k"
+            | "uhd"
+            | "bluray"
+            | "blurayrip"
+            | "bdrip"
+            | "brrip"
+            | "web"
+            | "webdl"
+            | "webrip"
+            | "hdtv"
+            | "dvdrip"
+            | "remux"
+            | "x264"
+            | "x265"
+            | "h264"
+            | "h265"
+            | "hevc"
+            | "avc"
+            | "aac"
+            | "ac3"
+            | "eac3"
+            | "dts"
+            | "flac"
+            | "10bit"
+            | "8bit"
+            | "hdr"
+            | "sdr"
+            | "proper"
+            | "repack"
+            | "extended"
+            | "unrated"
+            | "imax"
+            | "internal"
+            | "dual"
+            | "multi"
+            | "subbed"
+            | "dubbed"
+    )
+}
+
+/// Extract a season/episode identity and the title tokens before it from a
+/// release filename. Covers `S01E02`, `1x02`, `Season 1 Episode 2`, `E02` and
+/// the anime `Title - 01` / `Title 01` numbering.
+fn parse_episode(stem: &str) -> Option<ParsedEpisode> {
+    let tokens = tokenize_stem(stem);
+    if tokens.is_empty() {
+        return None;
+    }
+    // (marker token index, title end index, season, episode)
+    let mut marker: Option<(usize, usize, Option<u32>, u32)> = None;
+    for (index, token) in tokens.iter().enumerate() {
+        if let Some((season, episode)) = parse_sxe(&token.text) {
+            marker = Some((index, index, Some(season), episode));
+            break;
+        }
+        if let Some((season, episode)) = parse_nx(&token.text) {
+            marker = Some((index, index, Some(season), episode));
+            break;
+        }
+        if let Some(episode) = parse_e(&token.text) {
+            marker = Some((index, index, None, episode));
+            break;
+        }
+    }
+    if marker.is_none() {
+        for index in 0..tokens.len() {
+            let text = tokens[index].text.as_str();
+            if matches!(text, "season" | "series")
+                && index + 3 < tokens.len()
+                && matches!(tokens[index + 2].text.as_str(), "episode" | "ep" | "e")
+            {
+                if let (Some(season), Some(episode)) = (
+                    parse_number_token(&tokens[index + 1].text),
+                    parse_number_token(&tokens[index + 3].text),
+                ) {
+                    marker = Some((index + 3, index, Some(season), episode));
+                    break;
+                }
+            }
+            if matches!(text, "episode" | "ep" | "e") && index + 1 < tokens.len() {
+                if let Some(episode) = parse_number_token(&tokens[index + 1].text) {
+                    marker = Some((index + 1, index, None, episode));
+                    break;
+                }
+            }
+        }
+    }
+    if marker.is_none() {
+        // Anime and plain numbered episodes. Prefer a number introduced by a
+        // dash (`Anime Title 2 - 01` -> 01, `Show - 01 - 24 Hours` -> 01),
+        // then a number at a name boundary, then the last short number.
+        let folded = fold_name(stem);
+        let candidates: Vec<(usize, Option<u32>, u32, bool, bool)> = tokens
+            .iter()
+            .enumerate()
+            .filter_map(|(index, token)| {
+                let episode = parse_standalone_episode(&token.text)?;
+                let preceded_by_dash = char_before_skipping_spaces(&folded, token.start)
+                    .is_some_and(is_episode_dash);
+                let at_boundary = char_after_skipping_spaces(&folded, token.end)
+                    .is_none_or(|character| !character.is_alphanumeric());
+                Some((index, None, episode, preceded_by_dash, at_boundary))
+            })
+            .collect();
+        marker = candidates
+            .iter()
+            .find(|candidate| candidate.3)
+            .map(|&(index, season, episode, _, _)| (index, index, season, episode))
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .rev()
+                    .find(|candidate| candidate.4)
+                    .map(|&(index, season, episode, _, _)| (index, index, season, episode))
+            })
+            .or_else(|| {
+                candidates
+                    .last()
+                    .map(|&(index, season, episode, _, _)| (index, index, season, episode))
+            });
+    }
+    let (marker_index, title_end, season, episode) = marker?;
+    let mut title_tokens: Vec<String> = tokens[..title_end]
+        .iter()
+        .filter(|token| !token.in_bracket)
+        .map(|token| token.text.clone())
+        .filter(|token| {
+            !is_release_token(token)
+                && !matches!(token.as_str(), "season" | "series" | "episode" | "ep")
+        })
+        .collect();
+    while title_tokens.last().is_some_and(|token| {
+        token.len() == 4 && token.bytes().all(|byte| byte.is_ascii_digit())
+    }) {
+        title_tokens.pop();
+    }
+    let all_tokens = tokens.iter().map(|token| token.text.clone()).collect();
+    let after_marker = tokens[marker_index + 1..]
+        .iter()
+        .map(|token| token.text.clone())
+        .collect();
+    Some(ParsedEpisode {
+        title_tokens,
+        season,
+        episode,
+        all_tokens,
+        after_marker,
+    })
+}
+
+fn episodes_match(
+    media: &ParsedEpisode,
+    candidate: &ParsedEpisode,
+    single_show_title: Option<&[String]>,
+) -> bool {
+    if media.episode != candidate.episode {
+        return false;
+    }
+    match (media.season, candidate.season) {
+        (Some(left), Some(right)) if left != right => return false,
+        (Some(season), None) | (None, Some(season)) if season > 1 => return false,
+        _ => {}
+    }
+    if media.title_tokens.is_empty() && candidate.title_tokens.is_empty() {
+        return true;
+    }
+    if candidate.title_tokens.is_empty() {
+        return media
+            .title_tokens
+            .iter()
+            .map(String::as_str)
+            .eq(single_show_title.unwrap_or_default().iter().map(String::as_str))
+            && !media.title_tokens.is_empty();
+    }
+    if media.title_tokens.is_empty() {
+        return false;
+    }
+    media.title_tokens == candidate.title_tokens
+}
+
+fn parse_labels_loose_tokens(tokens: &[String]) -> ParsedLabels {
+    let mut result = ParsedLabels::default();
+    let mut index = 0usize;
+    while index < tokens.len() {
+        let lower = tokens[index].as_str();
+        result.tokens_seen += 1;
+        if is_neutral_token(lower) {
+            index += 1;
+            continue;
+        }
+        if is_flag_token(lower) {
+            match lower {
+                "forced" | "forcedonly" => result.flags.forced = true,
+                "sdh" | "cc" => result.flags.hearing_impaired = true,
+                _ => {}
+            }
+            index += 1;
+            continue;
+        }
+        if lower == "hi" && result.language.is_some() {
+            result.flags.hearing_impaired = true;
+            index += 1;
+            continue;
+        }
+        if let Some(language) = resolve_language_token(lower) {
+            if result.language.is_none() {
+                let mut combined = language;
+                if let Some(next) = tokens.get(index + 1) {
+                    let is_region = next.len() == 2
+                        && next.bytes().all(|byte| byte.is_ascii_lowercase())
+                        && !is_neutral_token(next)
+                        && !is_flag_token(next)
+                        && is_common_region(next);
+                    let is_script = next.len() == 4
+                        && next.bytes().all(|byte| byte.is_ascii_lowercase())
+                        && !is_neutral_token(next)
+                        && !is_flag_token(next);
+                    let is_numeric_region = next.len() == 3
+                        && next.bytes().all(|byte| byte.is_ascii_digit());
+                    if is_region || is_script || is_numeric_region {
+                        combined.push('-');
+                        combined.push_str(next);
+                        result.tokens_seen += 1;
+                        index += 1;
+                    }
+                }
+                result.language = Some(combined);
+            }
+            index += 1;
+            continue;
+        }
+        index += 1;
+    }
+    result
+}
+
+fn parse_labels_loose(text: &str) -> ParsedLabels {
+    let tokens: Vec<String> = tokenize_stem(text)
+        .into_iter()
+        .map(|token| token.text)
+        .collect();
+    parse_labels_loose_tokens(&tokens)
+}
+
+fn episode_labels(candidate: &ParsedEpisode) -> ParsedLabels {
+    let mut labels = parse_labels_loose_tokens(&candidate.after_marker);
+    if labels.language.is_none() {
+        let leftovers: Vec<String> = candidate
+            .all_tokens
+            .iter()
+            .filter(|token| !candidate.title_tokens.contains(token))
+            .cloned()
+            .collect();
+        let extra = parse_labels_loose_tokens(&leftovers);
+        labels.language = extra.language;
+        labels.flags = labels.flags.merge(extra.flags);
+    }
+    labels
+}
+
 /// Match `candidate_stem` against the media stem (and, secondarily, the full
 /// media filename for `Movie.mkv.srt`-style names).
 fn match_candidate(
@@ -869,11 +1545,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unrelated_names_formats_and_empty_files_are_ignored() {
+    async fn unrelated_names_formats_and_empty_files_are_ignored_in_multi_media_folder() {
         let temp = tempdir().expect("temp");
         let root = temp.path();
         let media = root.join("Movie.mkv");
         write(&media, "video").await;
+        // A second video turns off single-video fallback, so unrelated names
+        // cannot be linked just because they share the folder.
+        write(&root.join("Other.mkv"), "video").await;
         write(&root.join("Movie2.srt"), "1").await;
         write(&root.join("Movie.trailer.srt"), "1").await;
         write(&root.join("Movie.2024.srt"), "1").await;
@@ -885,6 +1564,175 @@ mod tests {
         write(&root.join("Movie.en.srt"), "").await;
 
         assert!(discover_subtitles(&media).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn single_media_folder_links_all_sidecars_and_subfolders() {
+        let temp = tempdir().expect("temp");
+        let root = temp.path();
+        let media = root.join("Movie.mkv");
+        write(&media, "video").await;
+        write(&root.join("English.srt"), "1").await;
+        write(&root.join("Spanish.srt"), "2").await;
+        write(&root.join("SomeReleaseGroup.srt"), "3").await;
+        write(&root.join("Forced.srt"), "4").await;
+        write(&root.join("Random Subs/Deutsch.srt"), "5").await;
+        write(&root.join("Subtitles/English/Film.srt"), "6").await;
+        // A subtitle belonging to another media tree in a subfolder must not
+        // be stolen by the root media file.
+        write(&root.join("Extras/Other.mkv"), "video").await;
+        write(&root.join("Extras/Other.srt"), "7").await;
+        write(&root.join("Extras/English.srt"), "8").await;
+
+        let tracks = discover_subtitles(&media).await;
+        let names: Vec<_> = tracks
+            .iter()
+            .map(|track| {
+                track
+                    .path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        for expected in [
+            "English.srt",
+            "Spanish.srt",
+            "SomeReleaseGroup.srt",
+            "Forced.srt",
+            "Random Subs/Deutsch.srt",
+            "Subtitles/English/Film.srt",
+        ] {
+            assert!(names.iter().any(|name| name == expected), "missing {expected}: {names:?}");
+        }
+        assert!(!names.iter().any(|name| name.starts_with("Extras/")));
+        let english = tracks
+            .iter()
+            .find(|track| track.path == root.join("English.srt"))
+            .expect("English fallback");
+        assert_eq!(english.language.as_deref(), Some("en"));
+        assert_eq!(english.label, "English");
+        let release = tracks
+            .iter()
+            .find(|track| track.path == root.join("SomeReleaseGroup.srt"))
+            .expect("generic fallback");
+        assert_eq!(release.language, None);
+        assert_eq!(release.label, "SomeReleaseGroup");
+        // Preferred track is the language-labelled English sidecar.
+        assert_eq!(tracks[0].path, root.join("English.srt"));
+    }
+
+    #[tokio::test]
+    async fn single_media_explicit_name_wins_over_generic_sidecars() {
+        let temp = tempdir().expect("temp");
+        let root = temp.path();
+        let media = root.join("Movie.mkv");
+        write(&media, "video").await;
+        write(&root.join("Movie.en.srt"), "1").await;
+        write(&root.join("English.srt"), "2").await;
+        write(&root.join("Spanish.srt"), "3").await;
+
+        let tracks = discover_subtitles(&media).await;
+        assert_eq!(tracks.len(), 3);
+        assert_eq!(tracks[0].path, root.join("Movie.en.srt"));
+    }
+
+    #[tokio::test]
+    async fn multi_media_folder_does_not_link_generic_subtitles() {
+        let temp = tempdir().expect("temp");
+        let root = temp.path();
+        let first = root.join("Episode 1.mkv");
+        let second = root.join("Episode 2.mkv");
+        write(&first, "video").await;
+        write(&second, "video").await;
+        write(&root.join("English.srt"), "1").await;
+        write(&root.join("Episode 1.en.srt"), "2").await;
+        write(&root.join("Episode 2.es.srt"), "3").await;
+
+        let first_tracks = discover_subtitles(&first).await;
+        assert_eq!(first_tracks.len(), 1);
+        assert_eq!(first_tracks[0].path, root.join("Episode 1.en.srt"));
+        let second_tracks = discover_subtitles(&second).await;
+        assert_eq!(second_tracks.len(), 1);
+        assert_eq!(second_tracks[0].path, root.join("Episode 2.es.srt"));
+    }
+
+    #[tokio::test]
+    async fn tv_release_names_match_by_episode_identity() {
+        let temp = tempdir().expect("temp");
+        let root = temp.path();
+        let one = root.join("Show.S01E01.1080p.WEB-DL.x264-Group.mkv");
+        let two = root.join("Show.S01E02.720p.HDTV.x264-Other.mkv");
+        let two_season = root.join("Show.S02E01.1080p.WEB-DL.mkv");
+        write(&one, "video").await;
+        write(&two, "video").await;
+        write(&two_season, "video").await;
+        write(&root.join("Show.S01E01.en.srt"), "1").await;
+        write(&root.join("Show.S01E01.es.srt"), "2").await;
+        write(&root.join("Show S01E01 [English].srt"), "3").await;
+        write(&root.join("Show.S01E02.en.srt"), "4").await;
+        write(&root.join("Show - 01.fr.srt"), "5").await;
+        write(&root.join("Show.S02E01.en.srt"), "6").await;
+        write(&root.join("01.en.srt"), "7").await;
+        write(&root.join("02.es.srt"), "8").await;
+
+        let one_tracks = discover_subtitles(&one).await;
+        let one_names: Vec<_> = one_tracks
+            .iter()
+            .map(|track| track.path.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert!(one_names.contains(&"Show.S01E01.en.srt".to_string()), "{one_names:?}");
+        assert!(one_names.contains(&"Show.S01E01.es.srt".to_string()), "{one_names:?}");
+        assert!(one_names.contains(&"Show S01E01 [English].srt".to_string()), "{one_names:?}");
+        assert!(one_names.contains(&"Show - 01.fr.srt".to_string()), "{one_names:?}");
+        assert!(one_names.contains(&"01.en.srt".to_string()), "{one_names:?}");
+        assert!(!one_names.iter().any(|name| name.contains("S01E02") || name.contains("S02E01") || name == "02.es.srt"));
+
+        let two_tracks = discover_subtitles(&two).await;
+        let two_names: Vec<_> = two_tracks
+            .iter()
+            .map(|track| track.path.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert!(two_names.contains(&"Show.S01E02.en.srt".to_string()), "{two_names:?}");
+        assert!(two_names.contains(&"02.es.srt".to_string()), "{two_names:?}");
+        assert!(!two_names.iter().any(|name| name == "01.en.srt"));
+
+        let two_season_tracks = discover_subtitles(&two_season).await;
+        let season_names: Vec<_> = two_season_tracks
+            .iter()
+            .map(|track| track.path.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(season_names, vec!["Show.S02E01.en.srt".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn anime_batch_episode_matching_ignores_group_tags_and_release_differences() {
+        let temp = tempdir().expect("temp");
+        let root = temp.path();
+        let one = root.join("[SubsPlease] Anime Title - 01 (1080p) [ABCD1234].mkv");
+        let two = root.join("[SubsPlease] Anime Title - 02 (1080p) [EFGH5678].mkv");
+        write(&one, "video").await;
+        write(&two, "video").await;
+        write(&root.join("[OtherGroup] Anime Title - 01 (English).srt"), "1").await;
+        write(&root.join("[SubsPlease] Anime Title - 01 [Spanish].srt"), "2").await;
+        write(&root.join("Anime Title - 02.en.srt"), "3").await;
+
+        let one_tracks = discover_subtitles(&one).await;
+        let names: Vec<_> = one_tracks
+            .iter()
+            .map(|track| track.path.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names.iter().any(|name| name.contains("- 01")));
+        assert!(!names.iter().any(|name| name.contains("- 02")));
+        assert!(one_tracks.iter().any(|track| track.label == "English"));
+        assert!(one_tracks.iter().any(|track| track.label == "Spanish"));
+
+        let two_tracks = discover_subtitles(&two).await;
+        assert_eq!(two_tracks.len(), 1);
+        assert_eq!(two_tracks[0].language.as_deref(), Some("en"));
+        assert!(two_tracks[0].path.ends_with("Anime Title - 02.en.srt"));
     }
 
     #[tokio::test]
@@ -980,10 +1828,16 @@ mod tests {
         write(&sub_file, "1").await;
 
         let dirs = media_directories_for_subtitle_path(&sub_file, false);
-        assert!(dirs.contains(&media_dir), "media dir {media_dir:?} in {dirs:?}");
+        assert!(
+            dirs.iter().any(|entry| entry.path == media_dir),
+            "media dir {media_dir:?} in {dirs:?}"
+        );
 
         let subs_dir = media_dir.join("Subs");
         let dirs = media_directories_for_subtitle_path(&subs_dir, true);
-        assert!(dirs.contains(&media_dir), "media dir {media_dir:?} in {dirs:?}");
+        assert!(
+            dirs.iter().any(|entry| entry.path == media_dir),
+            "media dir {media_dir:?} in {dirs:?}"
+        );
     }
 }

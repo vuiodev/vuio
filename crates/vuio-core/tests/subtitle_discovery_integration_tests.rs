@@ -155,3 +155,103 @@ async fn subtitles_in_language_tags_and_subfolders_are_listed_and_selectable() {
     let (status, _, _) = get(&state, &format!("/media/{other_id}/subtitle")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn tv_and_anime_episode_sidecars_are_matched_by_episode_identity() {
+    let temp = tempdir().expect("temp");
+    let media_root = temp.path().join("media");
+    tokio::fs::create_dir_all(&media_root)
+        .await
+        .expect("create media dir");
+    let root = std::fs::canonicalize(&media_root).expect("canonical root");
+    let first = root.join("Show.S01E01.1080p.WEB-DL.x264-Group.mkv");
+    let second = root.join("[SubsPlease] Show - 02 (1080p) [ABCD1234].mkv");
+    write(&first, "video").await;
+    write(&second, "video").await;
+    write(
+        &root.join("01.en.srt"),
+        "1\n00:00:00,000 --> 00:00:01,000\nOne\n",
+    )
+    .await;
+    write(
+        &root.join("[OtherGroup] Show - 02 (English).srt"),
+        "1\n00:00:00,000 --> 00:00:01,000\nTwo\n",
+    )
+    .await;
+
+    let state = common::state_over(temp.path(), &root).await;
+    let files = common::scan_into(&state).await;
+    let first_id = files
+        .iter()
+        .find(|file| file.filename == "Show.S01E01.1080p.WEB-DL.x264-Group.mkv")
+        .and_then(|file| file.id)
+        .expect("first id");
+    let second_id = files
+        .iter()
+        .find(|file| file.filename == "[SubsPlease] Show - 02 (1080p) [ABCD1234].mkv")
+        .and_then(|file| file.id)
+        .expect("second id");
+
+    let (status, body, _) = get(&state, &format!("/media/{first_id}/subtitles")).await;
+    assert_eq!(status, StatusCode::OK);
+    let listing: serde_json::Value = serde_json::from_slice(&body).expect("listing json");
+    let subtitles = listing["subtitles"].as_array().expect("subtitles array");
+    assert_eq!(subtitles.len(), 1, "{listing}");
+    assert_eq!(subtitles[0]["language"], "en");
+
+    let (status, body, _) = get(&state, &format!("/media/{second_id}/subtitle?lang=en")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&body).contains("Two"));
+}
+
+#[tokio::test]
+async fn single_video_folder_links_all_generic_and_subfolder_subtitles() {
+    let temp = tempdir().expect("temp");
+    let media_root = temp.path().join("media");
+    tokio::fs::create_dir_all(&media_root)
+        .await
+        .expect("create media dir");
+    let root = std::fs::canonicalize(&media_root).expect("canonical root");
+    let video = root.join("Film.mkv");
+    write(&video, "video").await;
+    write(
+        &root.join("English.srt"),
+        "1\n00:00:00,000 --> 00:00:01,000\nEnglish text\n",
+    )
+    .await;
+    write(
+        &root.join("Spanish.srt"),
+        "1\n00:00:00,000 --> 00:00:01,000\nTexto español\n",
+    )
+    .await;
+    write(
+        &root.join("SomeSubfolder/Deutsch.srt"),
+        "1\n00:00:00,000 --> 00:00:01,000\nDeutscher Text\n",
+    )
+    .await;
+
+    let state = common::state_over(temp.path(), &root).await;
+    let files = common::scan_into(&state).await;
+    let id = files
+        .iter()
+        .find(|file| file.filename == "Film.mkv")
+        .and_then(|file| file.id)
+        .expect("film id");
+
+    let (status, body, _) = get(&state, &format!("/media/{id}/subtitles")).await;
+    assert_eq!(status, StatusCode::OK);
+    let listing: serde_json::Value = serde_json::from_slice(&body).expect("listing json");
+    let subtitles = listing["subtitles"].as_array().expect("subtitles array");
+    assert_eq!(subtitles.len(), 3, "{listing}");
+    let languages: Vec<_> = subtitles
+        .iter()
+        .filter_map(|entry| entry["language"].as_str())
+        .collect();
+    assert!(languages.contains(&"en"));
+    assert!(languages.contains(&"es"));
+    assert!(languages.contains(&"de"));
+
+    let (status, body, _) = get(&state, &format!("/media/{id}/subtitle?lang=de")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&body).contains("Deutscher Text"));
+}

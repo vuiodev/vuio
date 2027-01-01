@@ -91,19 +91,22 @@ pub(in crate::lifecycle) async fn refresh_subtitles_for_path<D: DatabaseManager 
     let directories = media::subtitles::media_directories_for_subtitle_path(path, is_directory);
     let mut to_enable = Vec::new();
     let mut to_disable = Vec::new();
-    for directory in directories {
+    for affected in directories {
         // Event paths can use the uncanonicalised spelling (`/var` against
         // `/private/var` on macOS); the rows are stored under the canonical one.
-        let directory = tokio::fs::canonicalize(&directory)
+        let directory = tokio::fs::canonicalize(&affected.path)
             .await
-            .unwrap_or(directory);
+            .unwrap_or(affected.path);
+        let catalog = media::subtitles::DirectorySubtitles::load(&directory).await;
+        if affected.requires_single_media && !catalog.has_single_root_media() {
+            continue;
+        }
         let Ok(files) = app_state.database.get_files_in_directory(&directory).await else {
             continue;
         };
         if files.is_empty() {
             continue;
         }
-        let catalog = media::subtitles::DirectorySubtitles::load(&directory).await;
         for file in files {
             let Some(id) = file.id else {
                 continue;
@@ -1347,6 +1350,25 @@ mod tests {
             .expect("query")
             .expect("indexed");
         assert!(!indexed.subtitle_available);
+
+        // An arbitrary subfolder subtitle in a single-video folder is linked
+        // through the single-media fallback too.
+        let arbitrary = root.join("Random Folder/English.srt");
+        std::fs::create_dir_all(arbitrary.parent().expect("parent")).expect("create subfolder");
+        std::fs::write(&arbitrary, b"1\n").expect("write arbitrary subtitle");
+        handle_file_system_event(FileSystemEvent::Created(arbitrary), &state)
+            .await
+            .expect("arbitrary subtitle created");
+        let indexed = state
+            .database
+            .get_file_by_path(&track)
+            .await
+            .expect("query")
+            .expect("indexed");
+        assert!(
+            indexed.subtitle_available,
+            "a subtitle in an arbitrary subfolder belongs to the single media file"
+        );
     }
 
     /// Renaming a file keeps its identifier, so everything that references it

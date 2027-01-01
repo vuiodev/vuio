@@ -266,8 +266,12 @@ an episode a poster at all.
 Lists every sidecar `.srt` subtitle discovered for a media file, best first. Subtitle files
 are matched beside the media (`Movie.srt`, `Movie.en.srt`, `Movie.pt-BR.forced.srt`) and in
 common subtitle subfolders (`Subs/`, `Subtitles/`, `Sub/`, `SRT/`, `Captions/`, localized
-names and language-named folders), including nested folders. Matching is case-insensitive
-and Unicode-normalized, and ignores empty files, hidden files and unrelated `.srt` names.
+names and language-named folders), including nested folders. When a folder holds a single
+media file, every `.srt` in that folder and its subfolders is linked to it even if the name
+does not repeat the media stem. TV and anime releases also match by episode identity
+(`S01E01`, `1x01`, `Season 1 Episode 1`, `Title - 01`, `01.en.srt`) across differing release
+tags and group tags. Matching is case-insensitive and Unicode-normalized, and ignores empty
+files, AppleDouble files and (in multi-media folders) unrelated `.srt` names.
 
 * **Endpoint**: `GET /media/{id}/subtitles`
 * **Response**: `200 OK`, JSON:
