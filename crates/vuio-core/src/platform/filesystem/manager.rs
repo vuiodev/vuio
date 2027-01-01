@@ -444,6 +444,7 @@ impl BaseFileSystemManager {
         path: &Path,
     ) -> Result<Vec<MediaFile>, FileSystemError> {
         let mut media_files = Vec::new();
+        let subtitles = crate::media::subtitles::DirectorySubtitles::load(path).await;
         let mut entries = fs::read_dir(path).await?;
 
         while let Some(entry) = entries.next_entry().await? {
@@ -470,9 +471,7 @@ impl BaseFileSystemManager {
 
                 let mime_type = get_mime_type_for_extension(extension);
                 let now = SystemTime::now();
-                let subtitle_available = tokio::fs::try_exists(entry_path.with_extension("srt"))
-                    .await
-                    .unwrap_or(false);
+                let subtitle_available = subtitles.has_subtitles(&entry_path);
                 let storage_path = if entry.file_type().await?.is_symlink() {
                     match fs::canonicalize(&entry_path).await {
                         Ok(resolved) => PathBuf::from(
@@ -506,7 +505,7 @@ impl BaseFileSystemManager {
                     tags: Default::default(),
                     stream: Default::default(),
                     extra_tags: Vec::new(),
-                    tags_version: 0,
+                    tags_version: TAGS_VERSION,
                     subtitle_available,
                     created_at: now,
                     updated_at: now,

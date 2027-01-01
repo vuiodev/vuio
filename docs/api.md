@@ -262,9 +262,23 @@ an episode a poster at all.
 * **Response**: `200 OK` with the image, or `404 Not Found` when no source has one.
 * Also advertised to DLNA clients as `upnp:albumArtURI`.
 
+### List Subtitles
+Lists every sidecar `.srt` subtitle discovered for a media file, best first. Subtitle files
+are matched beside the media (`Movie.srt`, `Movie.en.srt`, `Movie.pt-BR.forced.srt`) and in
+common subtitle subfolders (`Subs/`, `Subtitles/`, `Sub/`, `SRT/`, `Captions/`, localized
+names and language-named folders), including nested folders. Matching is case-insensitive
+and Unicode-normalized, and ignores empty files, hidden files and unrelated `.srt` names.
+
+* **Endpoint**: `GET /media/{id}/subtitles`
+* **Response**: `200 OK`, JSON:
+  ```json
+  {"subtitles":[{"index":0,"language":"en","label":"English","forced":false,"hearing_impaired":false,"default":true,"url":"/media/1/subtitle?track=0","vtt_url":"/media/1/subtitle.vtt?track=0"}]}
+  ```
+
 ### Serve Subtitles
-Serves the sidecar subtitle track (`<media basename>.srt`) if one exists, in either of two
-formats. Both return `404 Not Found` when there is no sidecar file.
+Serves the preferred sidecar subtitle, or a selected one via `?track={index}` from the listing
+above or `?lang={code}` (`en` also matches `en-us`), in either of two formats. Both return
+`404 Not Found` when no matching sidecar exists.
 
 * **Endpoint**: `GET /media/{id}/subtitle`
 * **Response**: `200 OK`, `Content-Type: text/srt` — the file verbatim. This is what DLNA

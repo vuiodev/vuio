@@ -74,16 +74,20 @@ async function mountVideoPlayer(file, url) {
     video.addEventListener('error', () => showVideoUnsupported(file), { once: true });
 
     if (file.subs) {
-        const track = document.createElement('track');
-        track.kind = 'subtitles';
-        track.srclang = 'en';
-        track.label = 'English';
-        // Built from the media id, not from `url`: for MKV that is the HLS
-        // manifest, and appending to it asks for a route that does not exist.
-        // Not /subtitle either — that endpoint serves raw SRT for TVs, and
-        // <track> accepts WebVTT only.
-        track.src = '/media/' + encodeURIComponent(file.id) + '/subtitle.vtt';
-        video.appendChild(track);
+        const subtitles = await loadSubtitleTracks(file);
+        if (videoModalFile !== file) return;
+        for (const subtitle of subtitles) {
+            const track = document.createElement('track');
+            track.kind = 'subtitles';
+            track.srclang = subtitle.language || 'und';
+            track.label = subtitle.label || 'Subtitles';
+            // Built from the media id, not from `url`: for MKV that is the HLS
+            // manifest, and appending to it asks for a route that does not exist.
+            // Not /subtitle either — that endpoint serves raw SRT for TVs, and
+            // <track> accepts WebVTT only.
+            track.src = subtitle.vtt_url;
+            video.appendChild(track);
+        }
     }
     stage.replaceChildren(video);
 
@@ -127,6 +131,27 @@ async function mountVideoPlayer(file, url) {
         const started = videoPlyr.play();
         if (started && typeof started.catch === 'function') started.catch(() => {});
     });
+}
+
+async function loadSubtitleTracks(file) {
+    const base = '/media/' + encodeURIComponent(file.id);
+    try {
+        const response = await fetch(base + '/subtitles');
+        if (response.ok) {
+            const data = await response.json();
+            if (Array.isArray(data.subtitles) && data.subtitles.length) {
+                return data.subtitles;
+            }
+        }
+    } catch (_) {
+        // Fall through to the default track; playback must not depend on the
+        // listing request.
+    }
+    return [{
+        language: 'en',
+        label: 'English',
+        vtt_url: base + '/subtitle.vtt',
+    }];
 }
 
 async function attachHlsSource(video, url, file) {

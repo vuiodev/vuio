@@ -3,10 +3,12 @@
 use crate::{database::DatabaseManager, error::AppError, state::AppState};
 use axum::{
     body::Body,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header, HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
+    Json,
 };
+use serde::Deserialize;
 use std::{path::PathBuf, sync::atomic::Ordering, time::Instant};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
@@ -411,11 +413,20 @@ const MAX_COVER_BYTES: u64 = 16 * 1024 * 1024;
 #[cfg(feature = "metadata")]
 static EMBEDDED_COVER_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
-/// Resolve a media id to its sidecar `.srt`, shared by the raw and WebVTT handlers.
-async fn resolve_srt_path<D: DatabaseManager>(
+/// Optional subtitle selection on the serving endpoints: a concrete track
+/// index from the listing, or a language tag (`en`, `pt-br`) where the primary
+/// subtag also matches (`en` finds `en-us`). Without either the preferred
+/// track is served.
+#[derive(Debug, Default, Deserialize)]
+pub struct SubtitleQuery {
+    pub track: Option<usize>,
+    pub lang: Option<String>,
+}
+
+async fn load_subtitle_file<D: DatabaseManager>(
     state: &AppState<D>,
     id: &str,
-) -> Result<PathBuf, AppError> {
+) -> Result<(i64, crate::database::FileLocation), AppError> {
     let file_id = id.parse::<i64>().map_err(|_| {
         state.web_metrics.record_error();
         AppError::NotFound
@@ -434,12 +445,52 @@ async fn resolve_srt_path<D: DatabaseManager>(
             state.web_metrics.record_error();
             AppError::NotFound
         })?;
+    Ok((file_id, file_info))
+}
 
-    let srt_path = PathBuf::from(&file_info.path).with_extension("srt");
-    if !tokio::fs::try_exists(&srt_path).await.unwrap_or(false) {
-        return Err(AppError::NotFound);
-    }
-    Ok(srt_path)
+/// Resolve a media id and an optional selection to a sidecar `.srt`, shared by
+/// the raw and WebVTT handlers.
+async fn resolve_srt_path<D: DatabaseManager>(
+    state: &AppState<D>,
+    id: &str,
+    query: &SubtitleQuery,
+) -> Result<PathBuf, AppError> {
+    let (_, file_info) = load_subtitle_file(state, id).await?;
+    let tracks = crate::media::subtitles::discover_subtitles(&file_info.path).await;
+    crate::media::subtitles::select_subtitle(&tracks, query.track, query.lang.as_deref())
+        .map(|track| track.path.clone())
+        .ok_or_else(|| {
+            state.web_metrics.record_error();
+            AppError::NotFound
+        })
+}
+
+/// List every sidecar subtitle found for a media file, with URLs for both the
+/// raw SRT and WebVTT endpoints.
+pub async fn list_subtitles<D: DatabaseManager>(
+    State(state): State<AppState<D>>,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    let (file_id, file_info) = load_subtitle_file(&state, &id).await?;
+    let tracks = crate::media::subtitles::discover_subtitles(&file_info.path).await;
+    let subtitles: Vec<_> = tracks
+        .iter()
+        .enumerate()
+        .map(|(index, track)| {
+            let query = format!("?track={index}");
+            serde_json::json!({
+                "index": index,
+                "language": track.language,
+                "label": track.label,
+                "forced": track.forced,
+                "hearing_impaired": track.hearing_impaired,
+                "default": index == 0,
+                "url": format!("/media/{file_id}/subtitle{query}"),
+                "vtt_url": format!("/media/{file_id}/subtitle.vtt{query}"),
+            })
+        })
+        .collect();
+    Ok(Json(serde_json::json!({ "subtitles": subtitles })).into_response())
 }
 
 /// Raw SubRip, for the TVs that ask for it — Samsung reaches this through the
@@ -447,8 +498,9 @@ async fn resolve_srt_path<D: DatabaseManager>(
 pub async fn serve_subtitle<D: DatabaseManager>(
     State(state): State<AppState<D>>,
     Path(id): Path<String>,
+    Query(query): Query<SubtitleQuery>,
 ) -> Result<Response, AppError> {
-    let srt_path = resolve_srt_path(&state, &id).await?;
+    let srt_path = resolve_srt_path(&state, &id, &query).await?;
 
     let file = tokio::fs::OpenOptions::new()
         .read(true)
@@ -471,8 +523,9 @@ pub async fn serve_subtitle<D: DatabaseManager>(
 pub async fn serve_subtitle_vtt<D: DatabaseManager>(
     State(state): State<AppState<D>>,
     Path(id): Path<String>,
+    Query(query): Query<SubtitleQuery>,
 ) -> Result<Response, AppError> {
-    let srt_path = resolve_srt_path(&state, &id).await?;
+    let srt_path = resolve_srt_path(&state, &id, &query).await?;
 
     let metadata = tokio::fs::metadata(&srt_path).await.map_err(AppError::Io)?;
     if metadata.len() > MAX_SUBTITLE_BYTES {

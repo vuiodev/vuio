@@ -558,6 +558,10 @@ pub fn create_router<D: DatabaseManager + 'static>(state: AppState<D>) -> Router
 
     let router = router
         .route("/media/{id}/cover", get(streaming::serve_cover::<D>))
+        .route(
+            "/media/{id}/subtitles",
+            get(streaming::list_subtitles::<D>),
+        )
         .route("/media/{id}/subtitle", get(streaming::serve_subtitle::<D>))
         .route(
             "/media/{id}/subtitle.vtt",
