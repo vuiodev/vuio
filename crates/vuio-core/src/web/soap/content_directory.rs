@@ -386,9 +386,7 @@ impl ContentDirectoryHandler {
 
 pub async fn content_directory_control<D: DatabaseManager + 'static>(
     State(state): State<AppState<D>>,
-    peer: Option<axum::extract::Extension<
-        axum::extract::ConnectInfo<std::net::SocketAddr>,
-    >>,
+    peer: Option<axum::extract::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     headers: HeaderMap,
     body: String,
 ) -> Response {
@@ -397,9 +395,10 @@ pub async fn content_directory_control<D: DatabaseManager + 'static>(
     // the DIDL it is handed carries the subtitle advertisement for the set
     // that is actually browsing. Optional because a caller invoking this
     // handler directly, rather than through the listener, has no peer to
-    // name, and header detection alone is then all there is.
+    // name, and header detection alone is then all there is. Both wrappers
+    // deref, so this reads the `SocketAddr` straight through them.
     let client = state
-        .dlna_client_profile(&headers, peer.as_ref().map(|peer| peer.0.0.ip()))
+        .dlna_client_profile(&headers, peer.as_ref().map(|peer| peer.ip()))
         .await;
     crate::web::client::CURRENT_CLIENT.scope(client, async move {
         let action = match soap_action(&headers, &body) {

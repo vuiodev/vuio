@@ -49,15 +49,19 @@ impl DlnaClientProfile {
             } else {
                 Some(Self::SamsungTv)
             }
-        } else if text.contains("lge")
+        } else if text.contains("webos")
             || text.contains("lg-tv")
             || text.contains("lg tv")
             || contains_word(&text, "lg")
+            || contains_word(&text, "lge")
         {
             Some(Self::LgTv)
         } else if text.contains("panasonic") || text.contains("viera") {
             Some(Self::PanasonicTv)
-        } else if text.contains("blu-ray") || text.contains("bluray") {
+        } else if text.contains("blu-ray")
+            || text.contains("bluray")
+            || contains_word(&text, "bdp")
+        {
             Some(Self::SonyBdp)
         } else if text.contains("bravia") || text.contains("sony") {
             Some(Self::SonyBravia)
@@ -67,16 +71,18 @@ impl DlnaClientProfile {
     }
 }
 
-/// The profile for one request: what its headers say, unless they say nothing
-/// recognisable — which is what `Standard` means here — in which case the
-/// profile of the discovered renderer at the issuing address, if there is
-/// one. An explicit identification in the headers always wins over the
-/// address, so a player running on a television is still itself.
-pub fn detect_client_with_fallback(
-    headers: &HeaderMap,
+/// The profile for one request: what its headers said, unless they said
+/// nothing recognisable — which is what [`DlnaClientProfile::Standard`] means
+/// here — in which case the profile of the discovered renderer at the issuing
+/// address, if there is one. An explicit identification in the headers always
+/// wins over the address, so a player running on a television is still itself.
+///
+/// The detection is passed in rather than made here so a caller can skip the
+/// address lookup entirely when the headers already answered.
+pub fn resolve_client_profile(
+    detected: DlnaClientProfile,
     discovered: Option<DlnaClientProfile>,
 ) -> DlnaClientProfile {
-    let detected = detect_client(headers);
     if detected != DlnaClientProfile::Standard {
         return detected;
     }
@@ -280,11 +286,11 @@ mod tests {
         // renderer at its address decides.
         let headers = HeaderMap::new();
         assert_eq!(
-            detect_client_with_fallback(&headers, Some(DlnaClientProfile::SamsungTv)),
+            resolve_client_profile(detect_client(&headers), Some(DlnaClientProfile::SamsungTv)),
             DlnaClientProfile::SamsungTv
         );
         assert_eq!(
-            detect_client_with_fallback(&headers, None),
+            resolve_client_profile(detect_client(&headers), None),
             DlnaClientProfile::Standard
         );
 
@@ -296,7 +302,7 @@ mod tests {
             "Panasonic MIL DLNA CP UPnP/1.0 DLNADOC/1.50".parse().unwrap(),
         );
         assert_eq!(
-            detect_client_with_fallback(&headers, Some(DlnaClientProfile::SamsungTv)),
+            resolve_client_profile(detect_client(&headers), Some(DlnaClientProfile::SamsungTv)),
             DlnaClientProfile::PanasonicTv
         );
     }

@@ -323,17 +323,29 @@ impl<D: DatabaseManager> AppState<D> {
         headers: &axum::http::HeaderMap,
         peer_ip: Option<std::net::IpAddr>,
     ) -> crate::web::client::DlnaClientProfile {
+        use crate::web::client::DlnaClientProfile;
+        let detected = crate::web::client::detect_client(headers);
+
+        // Only a client that identified nothing is looked up by address.
+        // Doing it for every request would put the renderer snapshot's read
+        // lock on the path of every range request a well-behaved player
+        // makes, to reach an answer its own headers already gave.
+        let undiscovered = if detected == DlnaClientProfile::Standard {
+            peer_ip
+        } else {
+            None
+        };
         #[cfg(feature = "casting")]
-        let discovered = match peer_ip {
+        let discovered = match undiscovered {
             Some(ip) => self.discovered_tvs.profile_for_ip(ip).await,
             None => None,
         };
         #[cfg(not(feature = "casting"))]
         let discovered = {
-            let _ = peer_ip;
+            let _ = undiscovered;
             None
         };
-        crate::web::client::detect_client_with_fallback(headers, discovered)
+        crate::web::client::resolve_client_profile(detected, discovered)
     }
 
     /// Get the server's IP address using unified logic from platform_info
