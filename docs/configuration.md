@@ -87,7 +87,7 @@ VUIO_TMDB_API_KEY="your_themoviedb_api_key"
 VUIO_OMDB_API_KEY="your_omdb_api_key"
 ```
 
-A key can also be configured per-server from the **MediaInfo** tab in either web interface, which takes precedence. Providers without keys are gracefully skipped.
+A key can also be configured per-server from the **MediaInfo** tab in the dashboard, which takes precedence. Providers without keys are gracefully skipped.
 
 ### `[media]`
 

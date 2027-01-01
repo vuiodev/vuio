@@ -143,7 +143,7 @@ A container is configured via environment variables. In Docker environments, the
 | `VUIO_ADMIN_SESSION_TTL_HOURS` | `12` | Web admin session lifetime (hours) |
 | `VUIO_MANAGEMENT_ALLOWED_NETWORKS` | - | Comma-separated CIDRs allowed to reach management endpoints |
 | `VUIO_UPNP_CALLBACK_ALLOWED_NETWORKS`| - | Extra CIDRs allowed as UPnP event callbacks |
-| `VUIO_TMDB_API_KEY` | - | TheMovieDB API key for automatic metadata enrichment (builds with the web interface only; the published image has no metadata fetch) |
+| `VUIO_TMDB_API_KEY` | - | TheMovieDB API key for automatic metadata enrichment (builds with the mediainfo feature only; the published image has no metadata fetch) |
 | `VUIO_MCP_ENABLED` | `true` | Enable Model Context Protocol AI assistant endpoint (`POST /mcp`) |
 | `VUIO_MCP_READ_ONLY` | `false` | Restrict MCP tools to browsing only (disable casting/mutations) |
 | `VUIO_MCP_REQUIRE_AUTH`| `false` | Require admin token for MCP endpoint even when auth is off |

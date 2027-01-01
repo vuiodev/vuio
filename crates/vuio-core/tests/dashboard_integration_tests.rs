@@ -25,8 +25,7 @@ use vuio_core::database::{DatabaseManager, MediaFile, MediaRepository};
 use vuio_core::platform::filesystem::create_platform_filesystem_manager;
 use vuio_core::platform::PlatformInfo;
 use vuio_core::state::AppState;
-use vuio_core::web::diagnostics::WebHandlerMetrics;
-use vuio_core::web::{create_router, Surface};
+use vuio_core::web::{create_router, diagnostics::WebHandlerMetrics};
 
 /// A library shaped so that folders, nested folders and loose files all appear
 /// in one listing:
@@ -158,8 +157,8 @@ fn request(uri: &str) -> Request<Body> {
         .unwrap()
 }
 
-async fn get(state: &AppState, surface: Surface, uri: &str) -> (StatusCode, Vec<u8>, String) {
-    let response = create_router(state.clone(), surface)
+async fn get(state: &AppState, uri: &str) -> (StatusCode, Vec<u8>, String) {
+    let response = create_router(state.clone())
         .oneshot(request(uri))
         .await
         .unwrap();
@@ -180,8 +179,7 @@ async fn get(state: &AppState, surface: Surface, uri: &str) -> (StatusCode, Vec<
 // `/api/browse` belongs to the built-in dashboard's API.
 #[cfg(feature = "dashboard")]
 async fn browse(state: &AppState, query: &str) -> Value {
-    let (status, body, content_type) =
-        get(state, Surface::Primary, &format!("/api/browse?{query}")).await;
+    let (status, body, content_type) = get(state, &format!("/api/browse?{query}")).await;
     assert_eq!(status, StatusCode::OK, "browsing {query} failed");
     assert!(
         content_type.starts_with("application/json"),
@@ -325,12 +323,7 @@ async fn a_path_outside_every_media_root_is_refused() {
         // would wave through.
         root.join("Movies/../../.."),
     ] {
-        let (status, _, _) = get(
-            &state,
-            Surface::Primary,
-            &format!("/api/browse?path={}", encode(&outside)),
-        )
-        .await;
+        let (status, _, _) = get(&state, &format!("/api/browse?path={}", encode(&outside))).await;
         assert!(
             status.is_client_error(),
             "{} was accepted",
@@ -344,7 +337,6 @@ async fn an_unknown_category_is_refused() {
     let (_temp, state, root) = library().await;
     let (status, _, _) = get(
         &state,
-        Surface::Primary,
         &format!("/api/browse?path={}&category=holograms", encode(&root)),
     )
     .await;
@@ -380,7 +372,7 @@ fn field<'a>(value: &'a Value, path: &str) -> &'a Value {
 #[tokio::test]
 async fn metrics_carry_every_field_the_interface_reads() {
     let (_temp, state, _root) = library().await;
-    let (status, body, _) = get(&state, Surface::Primary, "/metrics/json").await;
+    let (status, body, _) = get(&state, "/metrics/json").await;
     assert_eq!(status, StatusCode::OK);
     let metrics: Value = serde_json::from_slice(&body).expect("metrics are JSON");
 
@@ -423,7 +415,7 @@ async fn metrics_carry_every_field_the_interface_reads() {
 #[tokio::test]
 async fn the_config_schema_is_shaped_the_way_the_editor_expects() {
     let (_temp, state, _root) = library().await;
-    let (status, body, _) = get(&state, Surface::Primary, "/api/admin/config").await;
+    let (status, body, _) = get(&state, "/api/admin/config").await;
     assert_eq!(status, StatusCode::OK);
     let schema: Value = serde_json::from_slice(&body).expect("the schema is JSON");
 
@@ -507,7 +499,7 @@ async fn the_config_schema_is_shaped_the_way_the_editor_expects() {
 #[tokio::test]
 async fn provider_status_says_where_each_credential_comes_from() {
     let (_temp, state, _root) = library().await;
-    let (status, body, _) = get(&state, Surface::Primary, "/api/admin/mediainfo").await;
+    let (status, body, _) = get(&state, "/api/admin/mediainfo").await;
     assert_eq!(status, StatusCode::OK);
     let payload: Value = serde_json::from_slice(&body).expect("status is JSON");
 
@@ -567,7 +559,7 @@ async fn radio_listening_is_public_and_running_a_station_is_not() {
         "/api/radio/stations/1/stream.mp3",
     ];
     for uri in public {
-        let response = create_router(state.clone(), Surface::Primary)
+        let response = create_router(state.clone())
             .oneshot(anonymous(uri))
             .await
             .unwrap();
@@ -585,7 +577,7 @@ async fn radio_listening_is_public_and_running_a_station_is_not() {
 
     // No station is on the air in this fixture, so the stream is a 404 while
     // the list is an empty array.
-    let (status, body, content_type) = get(&state, Surface::Primary, "/api/radio/stations").await;
+    let (status, body, content_type) = get(&state, "/api/radio/stations").await;
     assert_eq!(status, StatusCode::OK);
     assert!(
         content_type.starts_with("application/json"),
@@ -594,14 +586,14 @@ async fn radio_listening_is_public_and_running_a_station_is_not() {
     let stations: Value = serde_json::from_slice(&body).expect("the station list is JSON");
     assert_eq!(stations.as_array().map(Vec::len), Some(0));
 
-    let response = create_router(state.clone(), Surface::Primary)
+    let response = create_router(state.clone())
         .oneshot(anonymous("/api/radio/stations/1/stream"))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     for uri in ["/api/radio/admin/stations", "/api/radio/peers"] {
-        let response = create_router(state.clone(), Surface::Primary)
+        let response = create_router(state.clone())
             .oneshot(anonymous(uri))
             .await
             .unwrap();
@@ -650,10 +642,7 @@ async fn a_station_is_created_stopped_and_remembers_being_started() {
         ))
         .unwrap();
 
-    let response = create_router(state.clone(), Surface::Primary)
-        .oneshot(create)
-        .await
-        .unwrap();
+    let response = create_router(state.clone()).oneshot(create).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
@@ -674,10 +663,7 @@ async fn a_station_is_created_stopped_and_remembers_being_started() {
         .header("authorization", format!("Bearer {TEST_TOKEN}"))
         .body(Body::empty())
         .unwrap();
-    let response = create_router(state.clone(), Surface::Primary)
-        .oneshot(start)
-        .await
-        .unwrap();
+    let response = create_router(state.clone()).oneshot(start).await.unwrap();
     assert_eq!(
         response.status(),
         StatusCode::BAD_REQUEST,

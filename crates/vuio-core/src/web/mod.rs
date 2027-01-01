@@ -306,32 +306,9 @@ use axum::{
 const SOAP_BODY_LIMIT: usize = 1024 * 1024;
 const JSON_BODY_LIMIT: usize = 256 * 1024;
 
-/// Which listener a router is being built for.
-///
-/// There is one listener, and this now has one value; it stays because every
-/// handler and test that builds a router already names a surface, and the
-/// distinction cost nothing to keep when the second front end went.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Surface {
-    /// The listener: DLNA/UPnP, streaming, and the built-in dashboard.
-    Primary,
-}
-
-impl Surface {
-    #[cfg(feature = "dashboard")]
-    fn serves_builtin_dashboard(self) -> bool {
-        matches!(self, Self::Primary)
-    }
-}
-
-/// With neither front end compiled in there is nothing at `/` to choose
-/// between, so the surface stops being consulted. The parameter stays rather
-/// than becoming another `#[cfg]` on every call site.
-#[cfg_attr(not(feature = "dashboard"), allow(unused_variables))]
-pub fn create_router<D: DatabaseManager + 'static>(
-    state: AppState<D>,
-    surface: Surface,
-) -> Router {
+/// Builds the whole HTTP surface — DLNA/UPnP, streaming, the management API
+/// and the built-in dashboard — over one `AppState`, for the one listener.
+pub fn create_router<D: DatabaseManager + 'static>(state: AppState<D>) -> Router {
     let soap_routes = Router::new()
         .route(
             "/control/ContentDirectory",
@@ -372,11 +349,10 @@ pub fn create_router<D: DatabaseManager + 'static>(
                 post(casting::api_pairing_forget::<D>),
             );
     }
-    // The MCP endpoint lives on the primary listener only. It is one endpoint
-    // over one AppState, and publishing it on both ports would give an agent
-    // two addresses for the same server with nothing to choose between them.
+    // The MCP endpoint is one endpoint over one AppState, so it follows the
+    // configuration switch and nothing else.
     #[cfg(feature = "mcp")]
-    if surface == Surface::Primary && state.current_config().mcp.enabled {
+    if state.current_config().mcp.enabled {
         json_routes = json_routes.route(
             "/mcp",
             post(mcp::mcp_handler::<D>)
@@ -448,9 +424,7 @@ pub fn create_router<D: DatabaseManager + 'static>(
             .route("/api/media", get(ui::media_page_handler::<D>))
             .route("/api/browse", get(ui::browse_handler::<D>))
             .route("/api/admin/config", get(admin::get_config::<D>));
-        if surface.serves_builtin_dashboard() {
-            management_routes = management_routes.route("/", get(ui::root_handler));
-        }
+        management_routes = management_routes.route("/", get(ui::root_handler));
     }
     #[cfg(all(feature = "dashboard", feature = "mediainfo"))]
     {
@@ -467,7 +441,7 @@ pub fn create_router<D: DatabaseManager + 'static>(
     // safe because `require_management` excludes /assets from its login-page redirect:
     // a 200 login page returned for a <script> tag would be parsed as JavaScript.
     #[cfg(feature = "dashboard")]
-    if surface.serves_builtin_dashboard() {
+    {
         management_routes = management_routes.route("/assets/{file}", get(ui::asset_handler));
     }
     let management_routes = management_routes

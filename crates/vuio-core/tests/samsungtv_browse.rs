@@ -301,7 +301,7 @@ async fn empty_user_agent_from_a_discovered_samsung_gets_the_subtitle_didl() {
     use axum::extract::ConnectInfo;
     use std::net::SocketAddr;
     use tower::ServiceExt;
-    use vuio_core::web::{create_router, Surface};
+    use vuio_core::web::create_router;
 
     let temp = tempdir().expect("temporary test directory");
     let (state, file_id) = samsungtv_state_with_video(&temp).await;
@@ -326,7 +326,7 @@ async fn empty_user_agent_from_a_discovered_samsung_gets_the_subtitle_didl() {
             .expect("build browse request")
     };
 
-    let router = create_router(state.clone(), Surface::Primary);
+    let router = create_router(state.clone());
 
     let from_tv: SocketAddr = "192.168.1.39:50000".parse().unwrap();
     let response = router
@@ -389,7 +389,7 @@ async fn empty_user_agent_from_a_discovered_samsung_gets_caption_info_header() {
     use axum::extract::ConnectInfo;
     use std::net::SocketAddr;
     use tower::ServiceExt;
-    use vuio_core::web::{create_router, Surface};
+    use vuio_core::web::create_router;
 
     let temp = tempdir().expect("temporary test directory");
     let (state, file_id) = samsungtv_state_with_video(&temp).await;
@@ -400,7 +400,7 @@ async fn empty_user_agent_from_a_discovered_samsung_gets_caption_info_header() {
         .expect("mark subtitle available");
     seed_samsung_tv_async(&state).await;
 
-    let router = create_router(state.clone(), Surface::Primary);
+    let router = create_router(state.clone());
     let from_tv: SocketAddr = "192.168.1.39:50000".parse().unwrap();
     let request = axum::http::Request::builder()
         .method("GET")

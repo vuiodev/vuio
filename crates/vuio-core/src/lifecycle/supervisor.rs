@@ -96,13 +96,12 @@ fn spawn_http<D: DatabaseManager + 'static>(
     state: &AppState<D>,
     listener: tokio::net::TcpListener,
     global: &CancellationToken,
-    surface: web::Surface,
 ) -> anyhow::Result<HttpGeneration> {
     let addr = listener.local_addr()?;
     // A child token: cancelling this generation must not cancel the world, while a
     // global shutdown still cascades into it.
     let shutdown = global.child_token();
-    let app = web::create_router(state.clone(), surface);
+    let app = web::create_router(state.clone());
     let token = shutdown.clone();
     let task = tokio::spawn(async move {
         if let Err(error) = axum::serve(
@@ -179,13 +178,12 @@ async fn rebind<D: DatabaseManager + 'static>(
     global: &CancellationToken,
     current: &HttpGeneration,
     target: SocketAddr,
-    surface: web::Surface,
 ) -> Rebound {
     // Disjoint addresses: take the new one first, so there is no instant at which the
     // server is not accepting, and a failure costs nothing.
     if !overlaps(target, current.addr) {
         return match tokio::net::TcpListener::bind(target).await {
-            Ok(listener) => match spawn_http(state, listener, global, surface) {
+            Ok(listener) => match spawn_http(state, listener, global) {
                 Ok(generation) => Rebound::Moved(generation),
                 Err(error) => Rebound::Refused(error),
             },
@@ -207,7 +205,7 @@ async fn rebind<D: DatabaseManager + 'static>(
     for _ in 0..6 {
         tokio::time::sleep(backoff).await;
         match tokio::net::TcpListener::bind(target).await {
-            Ok(listener) => match spawn_http(state, listener, global, surface) {
+            Ok(listener) => match spawn_http(state, listener, global) {
                 Ok(generation) => return Rebound::Moved(generation),
                 Err(error) => last_error = Some(error),
             },
@@ -222,7 +220,7 @@ async fn rebind<D: DatabaseManager + 'static>(
     // Without this the server is simply offline: the old generation already stopped
     // accepting on its way to an address it could not take.
     match tokio::net::TcpListener::bind(current.addr).await {
-        Ok(listener) => match spawn_http(state, listener, global, surface) {
+        Ok(listener) => match spawn_http(state, listener, global) {
             Ok(generation) => Rebound::RolledBack(generation, failure),
             Err(error) => Rebound::Lost(error),
         },
@@ -291,7 +289,7 @@ pub(super) async fn run_http_supervisor<D: DatabaseManager + 'static>(
 ) -> anyhow::Result<()> {
     let mut changes = state.live_config.subscribe();
     let mut requested = DesiredBind::of(&state.current_config());
-    let mut current = spawn_http(&state, started.listener, &global, web::Surface::Primary)?;
+    let mut current = spawn_http(&state, started.listener, &global)?;
     state.http_binding.publish_serving(current.addr);
     info!("HTTP server started successfully");
     warn_if_mcp_is_open(&state, current.addr);
@@ -334,7 +332,7 @@ pub(super) async fn run_http_supervisor<D: DatabaseManager + 'static>(
                     continue;
                 }
 
-                match rebind(&state, &global, &current, target, web::Surface::Primary).await {
+                match rebind(&state, &global, &current, target).await {
                     Rebound::Moved(next) => {
                         let previous = std::mem::replace(&mut current, next);
                         state.http_binding.publish_serving(current.addr);
