@@ -37,7 +37,7 @@ VuIO is designed as a modular, high-concurrency media server built entirely in R
 ### 1. HTTP & Streaming Engine (`crates/vuio-core/src/web`)
 - Built on **Axum** and **Tower**.
 - Serves HTTP Range requests with byte-accurate seeking for large 4K/UHD video and lossless audio.
-- Direct static file serving for the bundled Svelte application (`crates/vuio-web`).
+- Static file serving for the built-in dashboard's page and assets.
 - Supports zero-restart dynamic port and interface binding.
 
 ### 2. SSDP & UPnP Discovery (`crates/vuio-core/src/ssdp`)

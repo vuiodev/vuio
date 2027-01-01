@@ -184,8 +184,6 @@ fn write_config(root: &Path, db_path: &Path) -> Result<PathBuf> {
         validation_mode: ValidationMode::Warn,
     }];
     config.database.path = Some(db_path.to_string_lossy().into_owned());
-    // The web interface would bind a second port and add noise to the profile.
-    config.web_ui.enabled = false;
 
     let rendered = ConfigGenerator::new()
         .context("could not build the config generator")?

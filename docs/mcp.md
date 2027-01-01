@@ -148,4 +148,3 @@ Every query result returns fully qualified `stream_url`, `cover_url`, and `subti
 
 - [API Reference](api.md)
 - [Security & Authentication Guide](security.md)
-- [Web Interface & Dashboard Guide](web-ui.md)

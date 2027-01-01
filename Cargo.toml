@@ -3,7 +3,6 @@ members = [
     "crates/vuio-cast",
     "crates/vuio-core",
     "crates/vuio-cli",
-    "crates/vuio-web",
     # Development tool, `publish = false`. Kept out of `vuio-cli` so the crate that
     # ships the binary does not carry its dependencies.
     "crates/vuio-bench",
@@ -24,8 +23,6 @@ members = [
 # with `unstable-internals` on, for the benefit of a tool that never ships.
 # Build it explicitly: `cargo run -p vuio-bench`.
 #
-# `vuio-web` is out too: the Svelte web UI is off by default (see `web-ui` in
-# crates/vuio-core/Cargo.toml), so a plain build should not compile its crate.
 default-members = [
     "crates/vuio-cast",
     "crates/vuio-core",

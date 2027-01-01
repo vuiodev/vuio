@@ -3484,16 +3484,8 @@ dependencies = [
  "vuio-codec-core",
  "vuio-codec-dts",
  "vuio-core",
- "vuio-web",
  "windows 0.101.0",
  "xaac-rs",
-]
-
-[[package]]
-name = "vuio-web"
-version = "0.0.55"
-dependencies = [
- "axum",
 ]
 
 [[package]]

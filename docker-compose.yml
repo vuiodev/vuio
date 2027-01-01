@@ -41,8 +41,6 @@ services:
     environment:
       # Server Configuration
       - VUIO_PORT=8080
-      # The Svelte browser interface, on its own listener. Set VUIO_WEB_UI=0 to disable.
-      - VUIO_WEB_PORT=8090
       # Metadata provider keys, if you have them. See .env.example for the full
       # list; a provider with no key is simply skipped.
       # - VUIO_TMDB_API_KEY=

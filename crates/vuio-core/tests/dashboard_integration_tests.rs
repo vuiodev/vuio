@@ -1,5 +1,5 @@
-//! The secondary listener's surface: server-side folder browse, and the app
-//! that consumes it.
+//! The dashboard surface: server-side folder browse, and the API contract
+//! the browser reads.
 //!
 //! `/api/browse` exists because the folder hierarchy cannot be rebuilt in the
 //! browser from a page of files — the folders to group by are spread across
@@ -136,14 +136,13 @@ async fn library() -> (TempDir, AppState, PathBuf) {
 }
 
 /// `AuthState::testing()` has management auth on, which is the interesting
-/// case: the browser app is management surface and sits behind exactly the same
-/// middleware as the dashboard.
+/// case: the dashboard is management surface, behind the middleware.
 const TEST_TOKEN: &str = "test-management-token-which-is-long-enough";
 
 /// The management middleware extracts the peer address, which `oneshot` does
 /// not supply the way `into_make_service_with_connect_info` does at runtime.
-// Only the browser-app and radio tests send unauthenticated requests.
-#[cfg(any(feature = "web-ui", feature = "radio"))]
+// Only the radio tests send unauthenticated requests.
+#[cfg(feature = "radio")]
 fn anonymous(uri: &str) -> Request<Body> {
     Request::get(uri)
         .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 51234))))
@@ -352,139 +351,6 @@ async fn an_unknown_category_is_refused() {
     assert!(status.is_client_error());
 }
 
-/// The two listeners differ in exactly one respect: what lives at `/`.
-#[cfg(feature = "web-ui")]
-#[tokio::test]
-async fn the_two_surfaces_differ_only_at_the_root() {
-    let (_temp, state, _root) = library().await;
-
-    let (status, body, content_type) = get(&state, Surface::WebUi, "/").await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(content_type.starts_with("text/html"), "{content_type}");
-    let shell = String::from_utf8_lossy(&body);
-    assert!(
-        shell.contains("/_app/immutable/"),
-        "the web UI surface should serve the Svelte shell, got: {}",
-        shell.chars().take(200).collect::<String>()
-    );
-
-    let (status, body, _) = get(&state, Surface::Primary, "/").await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(
-        !String::from_utf8_lossy(&body).contains("/_app/immutable/"),
-        "the main port keeps serving the built-in dashboard"
-    );
-}
-
-/// The app and the API are one origin, so the second listener has to carry the
-/// whole surface. Anything less would need CORS, and the session cookie is
-/// SameSite=Strict.
-#[cfg(feature = "web-ui")]
-#[tokio::test]
-async fn the_web_ui_surface_serves_the_same_api() {
-    let (_temp, state, root) = library().await;
-
-    for uri in [
-        "/api/media?limit=1".to_string(),
-        "/api/server-info".to_string(),
-        format!("/api/browse?path={}", encode(&root)),
-        "/description.xml".to_string(),
-        "/healthz".to_string(),
-    ] {
-        let (status, _, _) = get(&state, Surface::WebUi, &uri).await;
-        assert_eq!(status, StatusCode::OK, "{uri} was not served on the web UI");
-    }
-}
-
-/// A client-side route has to reach the app; an API typo must not be answered
-/// with 200 bytes of HTML that `res.json()` chokes on somewhere far away.
-#[cfg(feature = "web-ui")]
-#[tokio::test]
-async fn unknown_paths_reach_the_app_but_unknown_api_paths_do_not() {
-    let (_temp, state, _root) = library().await;
-
-    let (status, body, content_type) = get(&state, Surface::WebUi, "/library/movies/42").await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(content_type.starts_with("text/html"), "{content_type}");
-    assert!(String::from_utf8_lossy(&body).contains("/_app/immutable/"));
-
-    for uri in ["/api/nope", "/media/nope", "/metrics/nope"] {
-        let (status, _, content_type) = get(&state, Surface::WebUi, uri).await;
-        assert!(
-            status.is_client_error() || status.is_server_error(),
-            "{uri} answered {status}"
-        );
-        assert!(
-            !content_type.starts_with("text/html"),
-            "{uri} was answered with the app shell"
-        );
-    }
-}
-
-/// A navigation may be redirected to the login page; a subresource must never
-/// be, because the browser would parse 200 bytes of HTML as JavaScript. The
-/// dashboard's `/assets` was already excluded for this reason and the app's
-/// `/_app` has to be too — every file under it is fetched by a `<script>` or a
-/// dynamic import.
-#[cfg(feature = "web-ui")]
-#[tokio::test]
-async fn the_apps_bundles_are_refused_rather_than_redirected() {
-    let (_temp, state, _root) = library().await;
-
-    let router = create_router(state.clone(), Surface::WebUi);
-    let landing = router.oneshot(anonymous("/")).await.unwrap();
-    assert_eq!(
-        landing.status(),
-        StatusCode::SEE_OTHER,
-        "an anonymous navigation should be sent to the login page"
-    );
-
-    let router = create_router(state.clone(), Surface::WebUi);
-    let bundle = router
-        .oneshot(anonymous("/_app/immutable/entry/app.js"))
-        .await
-        .unwrap();
-    assert_eq!(
-        bundle.status(),
-        StatusCode::UNAUTHORIZED,
-        "a bundle must get a bare 401, never a 200 login page a <script> would parse"
-    );
-}
-
-/// Hashed bundle names change on most builds, so this asks the shell which one
-/// it wants rather than hard-coding a name that would rot immediately.
-#[cfg(feature = "web-ui")]
-#[tokio::test]
-async fn the_apps_bundles_are_served_with_immutable_caching() {
-    let (_temp, state, _root) = library().await;
-
-    let (_, body, _) = get(&state, Surface::WebUi, "/").await;
-    let shell = String::from_utf8_lossy(&body);
-    let start = shell
-        .find("/_app/immutable/")
-        .expect("the shell loads a bundle");
-    let bundle: String = shell
-        .get(start..)
-        .expect("find returns a character boundary")
-        .chars()
-        .take_while(|character| !"\"'".contains(*character))
-        .collect();
-
-    let response = create_router(state.clone(), Surface::WebUi)
-        .oneshot(request(&bundle))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK, "{bundle}");
-    assert_eq!(
-        response
-            .headers()
-            .get(axum::http::header::CACHE_CONTROL)
-            .and_then(|value| value.to_str().ok()),
-        Some("public, max-age=31536000, immutable"),
-        "{bundle}"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Contract between the server and the browser interface.
 //
@@ -500,8 +366,7 @@ async fn the_apps_bundles_are_served_with_immutable_caching() {
 // a user reports it.
 // ---------------------------------------------------------------------------
 
-// Only the browser-app tests below read these paths.
-#[cfg(feature = "web-ui")]
+// The contract tests below read these paths.
 fn field<'a>(value: &'a Value, path: &str) -> &'a Value {
     let mut current = value;
     for segment in path.split('.') {
@@ -512,13 +377,10 @@ fn field<'a>(value: &'a Value, path: &str) -> &'a Value {
     current
 }
 
-// Reads the metrics through the second listener, which only exists with the
-// browser app compiled in.
-#[cfg(feature = "web-ui")]
 #[tokio::test]
 async fn metrics_carry_every_field_the_interface_reads() {
     let (_temp, state, _root) = library().await;
-    let (status, body, _) = get(&state, Surface::WebUi, "/metrics/json").await;
+    let (status, body, _) = get(&state, Surface::Primary, "/metrics/json").await;
     assert_eq!(status, StatusCode::OK);
     let metrics: Value = serde_json::from_slice(&body).expect("metrics are JSON");
 
@@ -558,11 +420,10 @@ async fn metrics_carry_every_field_the_interface_reads() {
     }
 }
 
-#[cfg(feature = "web-ui")]
 #[tokio::test]
 async fn the_config_schema_is_shaped_the_way_the_editor_expects() {
     let (_temp, state, _root) = library().await;
-    let (status, body, _) = get(&state, Surface::WebUi, "/api/admin/config").await;
+    let (status, body, _) = get(&state, Surface::Primary, "/api/admin/config").await;
     assert_eq!(status, StatusCode::OK);
     let schema: Value = serde_json::from_slice(&body).expect("the schema is JSON");
 
@@ -642,11 +503,11 @@ async fn the_config_schema_is_shaped_the_way_the_editor_expects() {
     assert!(seen.contains("bool") && seen.contains("int") && seen.contains("text"));
 }
 
-#[cfg(all(feature = "mediainfo", feature = "web-ui"))]
+#[cfg(feature = "mediainfo")]
 #[tokio::test]
 async fn provider_status_says_where_each_credential_comes_from() {
     let (_temp, state, _root) = library().await;
-    let (status, body, _) = get(&state, Surface::WebUi, "/api/admin/mediainfo").await;
+    let (status, body, _) = get(&state, Surface::Primary, "/api/admin/mediainfo").await;
     assert_eq!(status, StatusCode::OK);
     let payload: Value = serde_json::from_slice(&body).expect("status is JSON");
 
@@ -749,15 +610,6 @@ async fn radio_listening_is_public_and_running_a_station_is_not() {
             StatusCode::UNAUTHORIZED,
             "{uri} is administration and must require a login"
         );
-    }
-
-    // Both listeners serve the radio API: the browser app lives on the second
-    // one and calls exactly these endpoints. That listener only exists when the
-    // app is compiled in.
-    #[cfg(feature = "web-ui")]
-    {
-        let (status, _, _) = get(&state, Surface::WebUi, "/api/radio/admin/stations").await;
-        assert_eq!(status, StatusCode::OK);
     }
 }
 

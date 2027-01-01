@@ -36,7 +36,6 @@ services:
     environment:
       - VUIO_IP=192.168.1.100       # Set to your host IP
       - VUIO_PORT=8080
-      - VUIO_WEB_PORT=8090
       - VUIO_MEDIA_DIRS=/media/movies,/media/music,/media/pictures
     volumes:
       - ./vuio-config:/config
@@ -68,7 +67,6 @@ docker run -d \
   -v ./vuio-data:/data \
   -e VUIO_IP=192.168.1.100 \
   -e VUIO_PORT=8080 \
-  -e VUIO_WEB_PORT=8090 \
   -e VUIO_MEDIA_DIRS=/media \
   -e VUIO_DB_PATH=/data/vuio.db \
   ghcr.io/vuiodev/vuio:latest
@@ -119,8 +117,6 @@ A container is configured via environment variables. In Docker environments, the
 | `VUIO_IP` | - | **Required.** Host IP for DLNA announcements and stream URLs |
 | `PUID` / `PGID` | `1000` | User and group the server runs as; see [What is in the image](#what-is-in-the-image) |
 | `VUIO_PORT` | `8080` | HTTP streaming and SOAP server port |
-| `VUIO_WEB_PORT` | `8090` | Modern Svelte web interface port |
-| `VUIO_WEB_UI` | `true` | Serve the web UI (`false`/`0`/`off` to disable) |
 | `VUIO_INTERFACE` | `0.0.0.0` | IP address the HTTP server binds |
 | `VUIO_SERVER_NAME` | `VuIO` | DLNA & AirPlay server friendly name |
 | `VUIO_UUID` | random | Device UUID (set a fixed UUID for persistence across restarts) |

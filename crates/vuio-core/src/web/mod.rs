@@ -308,25 +308,16 @@ const JSON_BODY_LIMIT: usize = 256 * 1024;
 
 /// Which listener a router is being built for.
 ///
-/// The server answers on two ports, and they differ in exactly one respect:
-/// what lives at `/`. Everything else — DLNA, streaming, the management API —
-/// is the same routes over the same `AppState`, so the second listener is a
-/// second front end rather than a second server. In particular the browser app
-/// reaches the database through the same handlers as the dashboard, in
-/// process, with no proxy hop between them.
+/// There is one listener, and this now has one value; it stays because every
+/// handler and test that builds a router already names a surface, and the
+/// distinction cost nothing to keep when the second front end went.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Surface {
-    /// The main listener: DLNA/UPnP, streaming, and the built-in dashboard.
+    /// The listener: DLNA/UPnP, streaming, and the built-in dashboard.
     Primary,
-    /// The secondary listener: the same API, with the `vuio-web` app at `/`.
-    #[cfg(feature = "web-ui")]
-    WebUi,
 }
 
 impl Surface {
-    /// Whether the built-in dashboard's own page and assets belong on this
-    /// listener. They do not on the secondary one, where the Svelte app owns
-    /// `/` and `/assets` and brings its own copies of the player libraries.
     #[cfg(feature = "dashboard")]
     fn serves_builtin_dashboard(self) -> bool {
         matches!(self, Self::Primary)
@@ -602,22 +593,6 @@ pub fn create_router<D: DatabaseManager + 'static>(
         .route("/readyz", get(diagnostics::readyz_handler::<D>))
         .merge(soap_routes)
         .merge(management_routes);
-
-    // The browser app is management surface like the dashboard, so it sits
-    // behind the same middleware. `layer` rather than `route_layer` because the
-    // app arrives as a fallback: `route_layer` runs only for matched routes,
-    // which would leave every client-side route of the app unauthenticated.
-    #[cfg(feature = "web-ui")]
-    let router = if surface == Surface::WebUi {
-        router.merge(
-            vuio_web::routes::<AppState<D>>().layer(middleware::from_fn_with_state(
-                state.clone(),
-                auth::require_management::<D>,
-            )),
-        )
-    } else {
-        router
-    };
 
     router.with_state(state)
 }

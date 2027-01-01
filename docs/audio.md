@@ -59,6 +59,5 @@ For optimal tag aggregation and browsing by Artist / Album:
 
 ## Related Documentation
 
-- [Web Interface & Dashboard Guide](web-ui.md)
 - [Model Context Protocol (MCP) Integration](mcp.md)
 - [API Reference](api.md)

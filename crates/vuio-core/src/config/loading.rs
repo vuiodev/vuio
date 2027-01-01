@@ -295,14 +295,6 @@ impl AppConfig {
                     .and_then(|value| value.parse().ok())
                     .unwrap_or_else(default_mediainfo_timeout_seconds),
             },
-            web_ui: WebUiConfig {
-                enabled: env_flag("VUIO_WEB_UI").unwrap_or(true),
-                port: std::env::var("VUIO_WEB_PORT")
-                    .ok()
-                    .map(|value| value.parse().context("Invalid VUIO_WEB_PORT"))
-                    .transpose()?
-                    .unwrap_or_else(default_web_ui_port),
-            },
             mcp: McpConfig {
                 enabled: env_flag("VUIO_MCP_ENABLED").unwrap_or(true),
                 read_only: env_flag("VUIO_MCP_READ_ONLY").unwrap_or(false),
@@ -501,7 +493,6 @@ impl AppConfig {
             },
             management: ManagementConfig::default(),
             mediainfo: MediaInfoConfig::default(),
-            web_ui: WebUiConfig::default(),
             mcp: McpConfig::default(),
         }
     }

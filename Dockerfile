@@ -55,7 +55,7 @@ RUN RUST_TARGET=$(cat /tmp/rust_target) && \
 # who knows their renderers and wants the ~6 MB of decoder out can pass, e.g.:
 #
 #   --build-arg VUIO_CARGO_FLAGS="--no-default-features \
-#       --features casting,dashboard,diagnostics,mcp,mediainfo,metadata,web-ui"
+#       --features casting,dashboard,diagnostics,mcp,mediainfo,metadata"
 ARG VUIO_CARGO_FLAGS=""
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
@@ -123,17 +123,13 @@ ENV VUIO_ADMIN_TOKEN_FILE=/config/admin.token
 
 # Set default environment variables for configuration
 ENV VUIO_PORT=8080
-# The Svelte browser interface, on its own listener beside the main port, in
-# builds with the web-ui feature. VUIO_WEB_UI=0 turns it off.
-ENV VUIO_WEB_PORT=8090
 ENV VUIO_BIND_INTERFACE=0.0.0.0
 # Can be "Auto", "All", or a specific interface name e.g., "eth0"
 ENV VUIO_SSDP_INTERFACE=Auto
 ENV VUIO_SERVER_NAME=VuIO
 
-# Expose ports for HTTP server (TCP), the web interface (TCP) and SSDP (UDP)
+# Expose ports for HTTP server (TCP) and SSDP (UDP)
 EXPOSE 8080/tcp
-EXPOSE 8090/tcp
 EXPOSE 1900/udp
 
 WORKDIR /app
