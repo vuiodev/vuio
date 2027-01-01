@@ -1,13 +1,13 @@
 Package: vuio
-Version: 0.0.56
+Version: 0.0.57
 Architecture: arm64
 Maintainer: VuIO <vuio@vuio.dev>
-Installed-Size: 17692
-Filename: pool/main/v/vuio/vuio_0.0.56_arm64.deb
-Size: 6713416
-MD5sum: 11118bbd208de3d60145f524c97e81b7
-SHA1: 8eff5fdca49f25f305c8d351981342af3c9faae1
-SHA256: 5179f1cb9def65edf372c952cade4e5651f95681aa66ffa14943b45bb9584c6c
+Installed-Size: 17756
+Filename: pool/main/v/vuio/vuio_0.0.57_arm64.deb
+Size: 6762840
+MD5sum: 430c68f4848fc0a761295b9f25c4097f
+SHA1: ba1d7002ac0eeb5845bd71f2b3c7b778a86470b0
+SHA256: a273169a32518a72ea76931827e31172e3bc66eb87a649481cdd48f7c4bafa04
 Section: net
 Priority: optional
 Homepage: https://github.com/vuio/vuio
