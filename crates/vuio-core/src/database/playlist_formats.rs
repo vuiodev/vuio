@@ -1,10 +1,12 @@
 use anyhow::{anyhow, Result};
+use std::borrow::Cow;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use tracing::{debug, warn};
 
 use crate::database::{DatabaseManager, MediaFile, Playlist};
+use crate::platform::filesystem::index_form;
 
 /// Supported playlist file formats
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,7 +350,14 @@ impl PlaylistFileManager {
 
             for (file_path_str, position) in entries {
                 let file_path = Path::new(file_path_str);
-                if let Some(&file_id) = path_to_file.get(file_path) {
+                // Records come back under their stored path, which on Windows is
+                // not the case the playlist or the disk uses. URLs are stored as is.
+                let stored_path = if is_http_stream(file_path_str) {
+                    Cow::Borrowed(file_path)
+                } else {
+                    index_form(file_path)
+                };
+                if let Some(&file_id) = path_to_file.get(&*stored_path) {
                     media_file_entries.push((file_id, *position));
                 } else {
                     warn!("File not found in media database: {}", file_path.display());

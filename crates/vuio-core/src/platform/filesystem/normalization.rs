@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 pub trait PathNormalizer: Send + Sync {
     /// Convert any path to canonical database format (lowercase, absolute paths with forward slashes)
@@ -26,6 +27,85 @@ pub enum PathNormalizationError {
     PathTooLong { path: String },
 }
 
+/// The form `path` has in the index, for comparing a path from the filesystem
+/// with a stored one.
+///
+/// Windows records are stored lowercased with forward slashes, while a directory
+/// walk or a playlist yields the case on disk, so the two never match as they are.
+/// Elsewhere the path is stored as the walk produced it, and is returned borrowed.
+/// Purely lexical: it never touches the filesystem, so it is cheap enough to call
+/// for every file of a scan.
+pub(crate) fn index_form(path: &Path) -> Cow<'_, Path> {
+    #[cfg(target_os = "windows")]
+    if !is_stored_form(path) {
+        if let Ok(canonical) = WindowsPathNormalizer::new().to_canonical(path) {
+            return Cow::Owned(PathBuf::from(canonical));
+        }
+    }
+    Cow::Borrowed(path)
+}
+
+/// Whether `path` is already lowercased with forward slashes and no repeated
+/// separators, the form the index stores.
+///
+/// Only ASCII paths are checked here: a non-ASCII path may change under Unicode
+/// lowercasing, so it takes the normalizer path instead. This is the common case
+/// for stored paths and for paths already normalized earlier in a scan, and it
+/// avoids allocating for them.
+#[cfg(target_os = "windows")]
+pub(crate) fn is_stored_form(path: &Path) -> bool {
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    if !text.is_ascii() {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let leading = bytes.iter().take_while(|&&byte| byte == b'/').count();
+    if leading > 3 {
+        return false;
+    }
+    if bytes.iter().any(|&byte| {
+        byte == b'\\'
+            || matches!(byte, 0 | b'<' | b'>' | b'"' | b'|' | b'?' | b'*')
+            || byte.is_ascii_uppercase()
+    }) {
+        return false;
+    }
+    !bytes[leading..].windows(2).any(|pair| pair == b"//")
+}
+
+/// Normalize only the part of `path` below a stored-form root.
+///
+/// The recursive scan hands the walker a canonical root, so its entries carry
+/// that root verbatim and only the relative part differs between the disk and
+/// the index. This keeps the root out of the lowercasing and allocation done
+/// for every file of a scan.
+#[cfg(target_os = "windows")]
+pub(crate) fn relative_index_form(path: &Path) -> Option<Cow<'_, Path>> {
+    if is_stored_form(path) {
+        return Some(Cow::Borrowed(path));
+    }
+    WindowsPathNormalizer::new()
+        .to_canonical(path)
+        .ok()
+        .map(|canonical| Cow::Owned(PathBuf::from(canonical)))
+}
+
+/// Drop the `\\?\` that `std::fs::canonicalize` puts in front of every path on
+/// Windows: `\\?\C:\Media` is `C:\Media`, and `\\?\UNC\server\share` is
+/// `\\server\share`. Other verbatim paths, such as `\\?\Volume{…}`, have no plain
+/// equivalent and are returned as they are.
+fn strip_verbatim_prefix(path: &str) -> Cow<'_, str> {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return Cow::Owned(format!(r"\\{share}"));
+    }
+    match path.strip_prefix(r"\\?\") {
+        Some(plain) if plain.as_bytes().get(1) == Some(&b':') => Cow::Borrowed(plain),
+        _ => Cow::Borrowed(path),
+    }
+}
+
 /// Windows-specific path normalizer implementation
 pub struct WindowsPathNormalizer;
 
@@ -37,6 +117,7 @@ impl WindowsPathNormalizer {
     /// Convert Windows path to canonical format (lowercase, forward slashes)
     fn normalize_to_canonical(&self, path: &Path) -> Result<String, PathNormalizationError> {
         let path_str = path.to_string_lossy();
+        let path_str = strip_verbatim_prefix(&path_str);
 
         // Validate path length
         if path_str.len() > 4096 {
@@ -55,42 +136,49 @@ impl WindowsPathNormalizer {
             }
         }
 
-        // Convert to lowercase and use forward slashes
-        let mut canonical = path_str.to_lowercase();
-        canonical = canonical.replace('\\', "/");
+        // Lowercase with Unicode's contextual rules, then fold separators and
+        // collapse slash runs in the same allocation. `path_str.to_lowercase()`
+        // rather than a per-character loop keeps context-sensitive mappings such
+        // as Greek final sigma identical to the old implementation.
+        let mut canonical = path_str.to_lowercase().into_bytes();
 
-        // Deduplicate slashes
-        if let Some(rest) = canonical.strip_prefix("//") {
-            // UNC path: preserve leading double slash, clean the rest
-            let rest = rest.replace("//", "/");
-            // Iterate until stable to handle multiple consecutive slashes
-            let mut cleaned = rest;
-            while cleaned.contains("//") {
-                cleaned = cleaned.replace("//", "/");
-            }
-            canonical = format!("//{}", cleaned);
-        } else {
-            // Standard path: clean all double slashes
-            while canonical.contains("//") {
-                canonical = canonical.replace("//", "/");
+        let leading = canonical
+            .iter()
+            .take_while(|&&byte| byte == b'/' || byte == b'\\')
+            .count();
+        let mut read = 0;
+        let mut write = 0;
+        if leading > 0 {
+            // The old repeated-replace loop kept a leading UNC `//` and, for
+            // longer leading runs, left three slashes. Preserve that exactly;
+            // every other run of separators becomes one `/`.
+            let kept = leading.min(3);
+            canonical[..kept].fill(b'/');
+            write = kept;
+            read = leading;
+        }
+        let mut previous_was_slash = write > 0;
+        while read < canonical.len() {
+            let byte = canonical[read];
+            read += 1;
+            if byte == b'/' || byte == b'\\' {
+                if previous_was_slash {
+                    continue;
+                }
+                canonical[write] = b'/';
+                write += 1;
+                previous_was_slash = true;
+            } else {
+                canonical[write] = byte;
+                write += 1;
+                previous_was_slash = false;
             }
         }
+        canonical.truncate(write);
+        let canonical = String::from_utf8(canonical)
+            .expect("replacing and deduplicating ASCII slashes keeps UTF-8 valid");
 
-        // Handle UNC paths - preserve the leading double slash
-        if canonical.starts_with("//") {
-            // UNC path: //server/share/path
-            Ok(canonical)
-        } else if canonical.len() >= 2 && canonical.chars().nth(1) == Some(':') {
-            // Drive letter path: c:/path/to/file
-            Ok(canonical)
-        } else if canonical.starts_with('/') {
-            // Already absolute Unix-style path
-            Ok(canonical)
-        } else {
-            // Relative path - this might need to be made absolute
-            // For now, return as-is but this could be enhanced
-            Ok(canonical)
-        }
+        Ok(canonical)
     }
 
     /// Convert canonical format back to Windows path format

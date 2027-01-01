@@ -182,6 +182,40 @@ async fn recursive_scan_removes_what_is_gone_from_disk() {
     assert_eq!(survivors[0].filename, "stays.mp4");
 }
 
+/// The index and the walk have to agree on what a file is called. On Windows they
+/// did not when a name held a capital: a rescan took every file for a new one,
+/// then deleted the records it had just written, and the library came up empty.
+#[tokio::test]
+async fn recursive_rescan_recognizes_names_with_capitals() {
+    let temp_dir = tempdir().unwrap();
+    let db = Arc::new(
+        SqliteDatabase::new(temp_dir.path().join("capitals.db"))
+            .await
+            .unwrap(),
+    );
+    db.initialize().await.unwrap();
+    let scanner = MediaScanner::with_database(db.clone());
+
+    let album = temp_dir.path().join("Music").join("Some Artist");
+    tokio::fs::create_dir_all(&album).await.unwrap();
+    let song = album.join("First Song.mp4");
+    tokio::fs::write(&song, b"a").await.unwrap();
+    let doomed = album.join("Second Song.mp4");
+    tokio::fs::write(&doomed, b"b").await.unwrap();
+
+    let root = temp_dir.path().join("Music");
+    assert_eq!(scanner.scan_directory_recursive(&root).await.unwrap().new, 2);
+    let id = db.get_file_by_path(&song).await.unwrap().unwrap().id;
+
+    let rescan = scanner.scan_directory_recursive(&root).await.unwrap();
+    assert_eq!((rescan.new, rescan.removed, rescan.unchanged), (0, 0, 2));
+
+    tokio::fs::remove_file(&doomed).await.unwrap();
+    let after_delete = scanner.scan_directory_recursive(&root).await.unwrap();
+    assert_eq!((after_delete.removed, after_delete.unchanged), (1, 1));
+    assert_eq!(db.get_file_by_path(&song).await.unwrap().unwrap().id, id);
+}
+
 #[tokio::test]
 async fn scans_remove_the_last_media_from_a_readable_library() {
     for recursive in [false, true] {

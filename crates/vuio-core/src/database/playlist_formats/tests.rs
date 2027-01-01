@@ -108,6 +108,48 @@ async fn test_generic_playlist_import_materializes_http_stream() {
         .is_none());
 }
 
+/// A playlist names files in the case they have on disk, and `canonicalize` adds
+/// `\\?\` to them on Windows. Neither may keep an entry from its record.
+#[tokio::test]
+async fn playlist_import_finds_names_with_capitals() {
+    use crate::database::sqlite::SqliteDatabase;
+    use crate::media::MediaScanner;
+    use std::sync::Arc;
+
+    let temp = tempfile::tempdir().unwrap();
+    // The import resolves links and 8.3 names, which the temp directory may hold.
+    let resolved = fs::canonicalize(temp.path()).unwrap();
+    let resolved = resolved.to_str().unwrap();
+    let root = Path::new(resolved.strip_prefix(r"\\?\").unwrap_or(resolved)).join("Music");
+    fs::create_dir_all(root.join("Some Artist")).unwrap();
+    let song = root.join("Some Artist").join("First Song.mp3");
+    fs::write(&song, b"a").unwrap();
+    let playlist_path = root.join("Favorites.m3u");
+    fs::write(
+        &playlist_path,
+        format!("#EXTM3U\nSome Artist\\First Song.mp3\n{}\n", song.display()),
+    )
+    .unwrap();
+
+    let database = Arc::new(
+        SqliteDatabase::new(temp.path().join("capitals.db"))
+            .await
+            .unwrap(),
+    );
+    database.initialize().await.unwrap();
+    MediaScanner::with_database(database.clone())
+        .scan_directory_recursive(&root)
+        .await
+        .unwrap();
+
+    let playlist_id = PlaylistFileManager::import_playlist(&*database, &playlist_path, None)
+        .await
+        .unwrap();
+    let tracks = database.get_playlist_tracks(playlist_id).await.unwrap();
+    assert_eq!(tracks.len(), 2);
+    assert!(tracks.iter().all(|track| track.filename == "First Song.mp3"));
+}
+
 #[tokio::test]
 async fn playlist_resolution_preserves_positions_and_duplicates_across_batches() {
     use crate::database::sqlite::SqliteDatabase;
