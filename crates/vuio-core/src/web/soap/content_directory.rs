@@ -164,11 +164,7 @@ impl ContentDirectoryHandler {
             };
 
             let requested_count = browse_page_limit(params);
-            let bookmarks = if matches!(
-                client,
-                crate::web::client::DlnaClientProfile::SamsungTv
-                    | crate::web::client::DlnaClientProfile::SamsungTvQ
-            ) {
+            let bookmarks = if client.uses_bookmarks() {
                 state.bookmarks.lock().await.snapshot()
             } else {
                 std::collections::HashMap::new()

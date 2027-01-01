@@ -74,6 +74,13 @@ pub struct DiscoveredTv {
     pub control_url: String,
     pub location_url: String,
     pub model_name: String,
+    /// The `<modelNumber>` the renderer states in its description.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub model_number: String,
+    /// The `<modelDescription>` the renderer states in its description, e.g.
+    /// `Samsung TV DMR` or `LG WebOSTV DMRplus`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub model_description: String,
     /// The `<manufacturer>` the renderer states in its description. Unlike the
     /// friendly name, which a person may have changed to anything, this is what
     /// the device itself claims to be made by.
@@ -179,6 +186,8 @@ pub async fn discover_tvs() -> Result<Vec<DiscoveredTv>> {
 struct RendererDescription {
     friendly_name: String,
     model_name: String,
+    model_number: String,
+    model_description: String,
     manufacturer: String,
     /// As written in the description: relative to its URL, usually.
     control_url: String,
@@ -192,6 +201,8 @@ fn parse_renderer_description(body: &str) -> Result<Option<RendererDescription>>
 
     let mut friendly_name = String::new();
     let mut model_name = String::new();
+    let mut model_number = String::new();
+    let mut model_description = String::new();
     let mut manufacturer = String::new();
     let mut control_url = String::new();
     let mut udn = String::new();
@@ -220,6 +231,12 @@ fn parse_renderer_description(body: &str) -> Result<Option<RendererDescription>>
                         }
                         "modelName" if model_name.is_empty() => {
                             model_name = text;
+                        }
+                        "modelNumber" if model_number.is_empty() => {
+                            model_number = text;
+                        }
+                        "modelDescription" if model_description.is_empty() => {
+                            model_description = text;
                         }
                         "manufacturer" if manufacturer.is_empty() => {
                             manufacturer = text;
@@ -266,6 +283,8 @@ fn parse_renderer_description(body: &str) -> Result<Option<RendererDescription>>
     Ok(Some(RendererDescription {
         friendly_name,
         model_name,
+        model_number,
+        model_description,
         manufacturer,
         control_url,
         udn,
@@ -293,6 +312,8 @@ async fn fetch_tv_info(
     let Some(RendererDescription {
         friendly_name,
         model_name,
+        model_number,
+        model_description,
         manufacturer,
         control_url,
         udn,
@@ -319,6 +340,8 @@ async fn fetch_tv_info(
         control_url: full_control_url.to_string(),
         location_url: location_url.to_string(),
         model_name,
+        model_number,
+        model_description,
         manufacturer,
     }))
 }

@@ -40,6 +40,15 @@ VuIO is designed as a modular, high-concurrency media server built entirely in R
 - Static file serving for the built-in dashboard's page and assets.
 - Supports zero-restart dynamic port and interface binding.
 
+### 1a. DLNA Client Recognition (`crates/vuio-core/src/device`)
+- Identifies televisions, disc players, consoles and streaming devices from their HTTP
+  headers (`User-Agent`, Sony's `X-AV-Client-Info`) and UPnP device descriptions
+  (manufacturer, model, names), with discovery-by-address as the fallback for sets that
+  send an empty `User-Agent`.
+- Maps the recognised device to a brand, device kind and behaviour profile; profile quirks
+  (subtitle advertisement, MIME overrides, Samsung bookmarks, Sony media classes) live on
+  the profile so browse/streaming code never matches on brands.
+
 ### 2. SSDP & UPnP Discovery (`crates/vuio-core/src/ssdp`)
 - Implements the UPnP Device Architecture 1.0/2.0 discovery specification.
 - Periodically multicasts `ssdp:alive` and `ssdp:byebye` packets over UDP `239.255.255.250:1900`.

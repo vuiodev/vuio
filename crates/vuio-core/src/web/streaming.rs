@@ -185,29 +185,7 @@ pub async fn serve_media<D: DatabaseManager>(
     let metadata = file.metadata().await.map_err(AppError::Io)?;
     let file_size = metadata.len();
 
-    let mime_override = match client_profile {
-        crate::web::client::DlnaClientProfile::SamsungTv
-        | crate::web::client::DlnaClientProfile::SamsungTvQ
-            if file_info.mime_type == "video/x-matroska" =>
-        {
-            "video/x-mkv".to_string()
-        }
-        crate::web::client::DlnaClientProfile::SamsungTv
-        | crate::web::client::DlnaClientProfile::SamsungTvQ
-            if file_info.mime_type == "video/x-msvideo" =>
-        {
-            "video/mpeg".to_string()
-        }
-        crate::web::client::DlnaClientProfile::SonyBdp
-            if file_info.mime_type == "video/x-matroska" || file_info.mime_type == "video/mpeg" =>
-        {
-            "video/divx".to_string()
-        }
-        crate::web::client::DlnaClientProfile::Xbox if file_info.mime_type == "video/x-msvideo" => {
-            "video/avi".to_string()
-        }
-        _ => file_info.mime_type.clone(),
-    };
+    let mime_override = client_profile.wire_mime(&file_info.mime_type).to_owned();
 
     let content_disposition = content_disposition(&file_info.filename);
 
@@ -221,22 +199,20 @@ pub async fn serve_media<D: DatabaseManager>(
             "DLNA.ORG_OP=11;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000",
         );
 
-    // CaptionInfo.sec injection for Samsung TVs when subtitles exist. Either
-    // the set asks for it with `getCaptionInfo.sec: 1`, or it is a known
-    // Samsung set — by its headers, or by the address discovery found it at —
-    // in which case the header is sent unasked: a set that was never told
-    // about the subtitle in the DIDL may never think to ask, and the header
-    // is ignored by anything that does not read it.
+    // CaptionInfo.sec injection for Samsung TVs (and Philips sets, which use
+    // the same mechanism) when subtitles exist. Either the set asks for it
+    // with `getCaptionInfo.sec: 1`, or it is a known set — by its headers, or
+    // by the address discovery found it at — in which case the header is
+    // sent unasked: a set that was never told about the subtitle in the DIDL
+    // may never think to ask, and the header is ignored by anything that does
+    // not read it.
     let caption_requested = headers
         .get("getcaptioninfo.sec")
         .and_then(|h| h.to_str().ok())
         == Some("1");
-    let is_samsung = matches!(
-        client_profile,
-        crate::web::client::DlnaClientProfile::SamsungTv
-            | crate::web::client::DlnaClientProfile::SamsungTvQ
-    );
-    if (caption_requested || is_samsung) && file_info.subtitle_available {
+    if (caption_requested || client_profile.uses_caption_info())
+        && file_info.subtitle_available
+    {
         let srt_url = format!(
             "{}/media/{}/subtitle",
             state.advertised_http_origin(),

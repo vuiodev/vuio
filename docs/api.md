@@ -268,8 +268,9 @@ formats. Both return `404 Not Found` when there is no sidecar file.
 
 * **Endpoint**: `GET /media/{id}/subtitle`
 * **Response**: `200 OK`, `Content-Type: text/srt` — the file verbatim. This is what DLNA
-  renderers consume (Samsung via the `CaptionInfo.sec` response header, LG and Panasonic via
-  `pv:subtitleFileUri`).
+  renderers consume (Samsung and Philips via the `CaptionInfo.sec` response header and
+  `sec:CaptionInfoEx`, LG and Panasonic via `pv:subtitleFileUri`, and other recognised
+  televisions via a `http-get:*:text/srt:*` `<res>`).
 
 * **Endpoint**: `GET /media/{id}/subtitle.vtt`
 * **Response**: `200 OK`, `Content-Type: text/vtt; charset=utf-8` — the same file converted to

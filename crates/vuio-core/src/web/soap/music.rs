@@ -600,11 +600,7 @@ pub(super) async fn render_context<D: DatabaseManager>(
     let client = crate::web::client::CURRENT_CLIENT
         .try_with(|client| *client)
         .unwrap_or(crate::web::client::DlnaClientProfile::Standard);
-    let bookmarks = if matches!(
-        client,
-        crate::web::client::DlnaClientProfile::SamsungTv
-            | crate::web::client::DlnaClientProfile::SamsungTvQ
-    ) {
+    let bookmarks = if client.uses_bookmarks() {
         state.bookmarks.lock().await.snapshot()
     } else {
         std::collections::HashMap::new()

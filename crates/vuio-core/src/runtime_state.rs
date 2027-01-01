@@ -398,13 +398,17 @@ impl RendererCache {
         // wins, in the same sorted order the snapshot is published in.
         let mut profiles_by_ip = HashMap::new();
         for renderer in &renderers {
-            let Some(profile) = crate::web::client::DlnaClientProfile::from_renderer(
-                &renderer.friendly_name,
-                &renderer.model_name,
-                &renderer.manufacturer,
-            ) else {
+            let profile = crate::device::recognize_description(&crate::device::DeviceDescription {
+                manufacturer: &renderer.manufacturer,
+                model_name: &renderer.model_name,
+                model_number: &renderer.model_number,
+                model_description: &renderer.model_description,
+                friendly_name: &renderer.friendly_name,
+            })
+            .profile;
+            if profile == crate::device::DlnaClientProfile::Standard {
                 continue;
-            };
+            }
             if let Some(address) = renderer.peer_ip() {
                 profiles_by_ip
                     .entry(normalize_peer_ip(address))
@@ -594,6 +598,8 @@ mod tests {
             control_url: control_url.clone(),
             location_url: location_url.clone(),
             model_name: model.to_string(),
+            model_number: String::new(),
+            model_description: String::new(),
             manufacturer: manufacturer.to_string(),
             protocol: crate::casting::RendererProtocol::Dlna,
             pairing: crate::casting::PairingStatus::NotRequired,
