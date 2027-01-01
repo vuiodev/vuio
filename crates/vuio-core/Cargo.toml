@@ -1,6 +1,6 @@
 [package]
 name = "vuio-core"
-version = "0.0.56"
+version = "0.0.57"
 edition = "2021"
 rust-version = "1.98"
 authors = ["vyrti"]
@@ -135,9 +135,9 @@ unstable-internals = []
 
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }
-tokio = { version = "1.54", features = ["rt-multi-thread", "net", "fs", "time", "sync", "macros", "io-util"] }
+tokio = { version = "1.55", features = ["rt-multi-thread", "net", "fs", "time", "sync", "macros", "io-util"] }
 serde = { version = "1.0", features = ["derive"] }
-uuid = { version = "1.29", features = ["v4"] }
+uuid = { version = "1.30", features = ["v4"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 thiserror = "2.0"
 anyhow = "1.0"
@@ -163,14 +163,14 @@ hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 bytes = "1.12"
 base64 = { version = "0.23", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
-quick-xml = "0.42"
+quick-xml = "0.43"
 percent-encoding = "2.3"
 # Media text arrives in whichever normalization form the tagger or filesystem
 # used; comparing and indexing it requires one form. See `src/text.rs`.
 unicode-normalization = "0.1"
 sysinfo = { version = "0.40", default-features = false, features = ["system", "disk", "network"], optional = true }
 socket2 = { version = "0.6", features = ["all"] }
-mdns-sd = { version = "0.22", default-features = false, features = ["async"] }
+mdns-sd = { version = "0.23", default-features = false, features = ["async"] }
 vuio-cast = { path = "../vuio-cast", version = "0.0.4", default-features = false, optional = true }
 jwalk = "0.9"
 tokio-stream = "0.1"
@@ -186,7 +186,7 @@ num-bigint = { version = "0.5", optional = true }
 # and cannot drift when that default changes. SIMD is added by `casting` above.
 symphonia = { version = "0.6", default-features = false, features = ["all"], optional = true }
 getrandom = { version = "0.4", optional = true }
-plist = { version = "1.10", optional = true }
+plist = { version = "1.11", optional = true }
 hex = { version = "0.4", optional = true }
 # The AC-3 / E-AC-3 / DTS decoders and the AAC-LC encoder.
 oxideav-core = { package = "vuio-codec-core", version = "0.0.1", path = "../vuio-codec-core", optional = true }
@@ -194,7 +194,7 @@ vuio-codec-ac3 = { version = "0.0.1", path = "../vuio-codec-ac3", optional = tru
 oxideav-dts = { package = "vuio-codec-dts", version = "0.0.1", path = "../vuio-codec-dts", optional = true }
 xaac-rs = { version = "0.2", path = "../vendor/xaac-rs", optional = true }
 # `functions` registers the `nfc()` scalar the normalization migration uses.
-rusqlite = { version = "0.43.0", features = ["bundled", "collation", "functions"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "collation", "functions"] }
 # Only the `mediainfo` feature uses this, and only to talk to public metadata APIs
 # over TLS. `rustls-no-provider` rather than a provider-selecting feature because
 # `Runtime::start` already installs the aws-lc-rs provider process-wide, and a second
@@ -210,13 +210,13 @@ windows = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
-tokio = { version = "1.54", features = ["test-util"] }
+tokio = { version = "1.55", features = ["test-util"] }
 # `default-features = false` is load-bearing. Cargo unifies a package's own
 # dev-dependency on itself back into the package, so without it every test
 # build turned the default features back on — `--no-default-features` compiled
 # the web UI and every decoder regardless, and the feature matrix could not
 # check the minimal builds it exists to check.
-vuio-core = { path = ".", version = "0.0.56", default-features = false, features = [
+vuio-core = { path = ".", version = "0.0.57", default-features = false, features = [
     "unstable-internals",
 ] }
 # Symphonia reads tags but cannot write them, and the audio tests build their
